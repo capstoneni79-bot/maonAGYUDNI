@@ -28,7 +28,7 @@ export async function getAllMessages(filter?: { role?: string; barangay?: string
     const rows = await db.select().from(messages).orderBy(desc(messages.createdAt));
     let list = rows.map(mapDbToMessage);
 
-    if (filter?.role && filter.role !== 'admin') {
+    if (filter?.role && filter.role !== 'admin' && filter.role !== 'super_admin') {
       list = list.filter(m => {
         if (m.targetBarangay === 'all') return true;
         if (filter.barangay && m.targetBarangay && m.targetBarangay.toLowerCase() === filter.barangay.toLowerCase()) return true;

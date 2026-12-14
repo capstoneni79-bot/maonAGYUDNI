@@ -63,9 +63,10 @@ export function useOfficialLogos() {
  * with automatic fallback to custom uploaded images if configured.
  */
 
-export const SealBagongPilipinas: React.FC<{ className?: string; customUrl?: string; showSubtext?: boolean }> = ({
+export const SealBagongPilipinas: React.FC<{ className?: string; customUrl?: string; style?: React.CSSProperties; showSubtext?: boolean }> = ({
   className = 'w-9 h-9',
   customUrl,
+  style,
   showSubtext = false,
 }) => {
   const logos = useOfficialLogos();
@@ -74,6 +75,7 @@ export const SealBagongPilipinas: React.FC<{ className?: string; customUrl?: str
   const sealGraphic = (
     activeUrl && activeUrl.trim() !== '' && activeUrl !== '/icon.svg' ? (
       <img
+        style={style}
         src={activeUrl}
         alt="Bagong Pilipinas Seal"
         className={`${className} shrink-0 select-none object-contain rounded-full`}
@@ -81,6 +83,7 @@ export const SealBagongPilipinas: React.FC<{ className?: string; customUrl?: str
       />
     ) : (
       <svg
+        style={style}
         viewBox="0 0 100 100"
         className={`${className} shrink-0 select-none shadow-sm rounded-full`}
         fill="none"
@@ -127,9 +130,10 @@ export const SealBagongPilipinas: React.FC<{ className?: string; customUrl?: str
   return sealGraphic;
 };
 
-export const SealDA: React.FC<{ className?: string; customUrl?: string }> = ({
+export const SealDA: React.FC<{ className?: string; customUrl?: string; style?: React.CSSProperties }> = ({
   className = 'w-9 h-9',
   customUrl,
+  style,
 }) => {
   const logos = useOfficialLogos();
   const activeUrl = customUrl || logos['logo-da'] || logos['cat-da'];
@@ -137,6 +141,7 @@ export const SealDA: React.FC<{ className?: string; customUrl?: string }> = ({
   if (activeUrl && activeUrl.trim() !== '' && activeUrl !== '/icon.svg') {
     return (
       <img
+        style={style}
         src={activeUrl}
         alt="Department of Agriculture Seal"
         className={`${className} shrink-0 select-none object-contain rounded-full`}
@@ -147,6 +152,7 @@ export const SealDA: React.FC<{ className?: string; customUrl?: string }> = ({
 
   return (
     <svg
+      style={style}
       viewBox="0 0 100 100"
       className={`${className} shrink-0 select-none shadow-sm rounded-full`}
       fill="none"
@@ -187,9 +193,10 @@ export const SealDA: React.FC<{ className?: string; customUrl?: string }> = ({
   );
 };
 
-export const SealMunicipality: React.FC<{ className?: string; customUrl?: string }> = ({
+export const SealMunicipality: React.FC<{ className?: string; customUrl?: string; style?: React.CSSProperties }> = ({
   className = 'w-9 h-9',
   customUrl,
+  style,
 }) => {
   const logos = useOfficialLogos();
   const activeUrl = customUrl || logos['logo-mun'] || logos['cat-municipal'] || logos['logo-municipal'];
@@ -197,6 +204,7 @@ export const SealMunicipality: React.FC<{ className?: string; customUrl?: string
   if (activeUrl && activeUrl.trim() !== '' && activeUrl !== '/icon.svg') {
     return (
       <img
+        style={style}
         src={activeUrl}
         alt="Municipality of Hinunangan Official Seal"
         className={`${className} shrink-0 select-none object-contain rounded-full`}
@@ -207,6 +215,7 @@ export const SealMunicipality: React.FC<{ className?: string; customUrl?: string
 
   return (
     <svg
+      style={style}
       viewBox="0 0 100 100"
       className={`${className} shrink-0 select-none shadow-sm rounded-full`}
       fill="none"
@@ -258,9 +267,10 @@ export const SealMunicipality: React.FC<{ className?: string; customUrl?: string
   );
 };
 
-export const SealTaskForce: React.FC<{ className?: string; customUrl?: string }> = ({
+export const SealTaskForce: React.FC<{ className?: string; customUrl?: string; style?: React.CSSProperties }> = ({
   className = 'w-9 h-9',
   customUrl,
+  style,
 }) => {
   const logos = useOfficialLogos();
   const activeUrl = customUrl || logos['logo-taskforce'] || logos['cat-taskforce'];
@@ -268,6 +278,7 @@ export const SealTaskForce: React.FC<{ className?: string; customUrl?: string }>
   if (activeUrl && activeUrl.trim() !== '' && activeUrl !== '/icon.svg') {
     return (
       <img
+        style={style}
         src={activeUrl}
         alt="Bantay ASF Task Force Seal"
         className={`${className} shrink-0 select-none object-contain rounded-full`}
@@ -278,6 +289,7 @@ export const SealTaskForce: React.FC<{ className?: string; customUrl?: string }>
 
   return (
     <svg
+      style={style}
       viewBox="0 0 100 100"
       className={`${className} shrink-0 select-none shadow-sm rounded-full`}
       fill="none"
@@ -314,9 +326,10 @@ export const SealTaskForce: React.FC<{ className?: string; customUrl?: string }>
   );
 };
 
-export const SealSLSU: React.FC<{ className?: string; customUrl?: string }> = ({
+export const SealSLSU: React.FC<{ className?: string; customUrl?: string; style?: React.CSSProperties }> = ({
   className = 'w-9 h-9',
   customUrl,
+  style,
 }) => {
   const logos = useOfficialLogos();
   const activeUrl = customUrl || logos['logo-slsu'] || logos['cat-slsu'];
@@ -324,6 +337,7 @@ export const SealSLSU: React.FC<{ className?: string; customUrl?: string }> = ({
   if (activeUrl && activeUrl.trim() !== '' && activeUrl !== '/icon.svg') {
     return (
       <img
+        style={style}
         src={activeUrl}
         alt="Southern Leyte State University Seal"
         className={`${className} shrink-0 select-none object-contain rounded-full`}
@@ -334,6 +348,7 @@ export const SealSLSU: React.FC<{ className?: string; customUrl?: string }> = ({
 
   return (
     <svg
+      style={style}
       viewBox="0 0 100 100"
       className={`${className} shrink-0 select-none shadow-sm rounded-full`}
       fill="none"
@@ -363,9 +378,10 @@ export const SealSLSU: React.FC<{ className?: string; customUrl?: string }> = ({
   );
 };
 
-export const SealExtension: React.FC<{ className?: string; customUrl?: string }> = ({
+export const SealExtension: React.FC<{ className?: string; customUrl?: string; style?: React.CSSProperties }> = ({
   className = 'w-9 h-9',
   customUrl,
+  style,
 }) => {
   const logos = useOfficialLogos();
   const activeUrl = customUrl || logos['logo-extension'] || logos['cat-extension'];
@@ -373,6 +389,7 @@ export const SealExtension: React.FC<{ className?: string; customUrl?: string }>
   if (activeUrl && activeUrl.trim() !== '' && activeUrl !== '/icon.svg') {
     return (
       <img
+        style={style}
         src={activeUrl}
         alt="SLSU Extension Center Seal"
         className={`${className} shrink-0 select-none object-contain rounded-full`}
@@ -383,6 +400,7 @@ export const SealExtension: React.FC<{ className?: string; customUrl?: string }>
 
   return (
     <svg
+      style={style}
       viewBox="0 0 100 100"
       className={`${className} shrink-0 select-none shadow-sm rounded-full`}
       fill="none"
@@ -414,7 +432,8 @@ export const SealBarangay: React.FC<{
   barangayName?: string;
   className?: string;
   customUrl?: string;
-}> = ({ barangayName = 'NAVA', className = 'w-9 h-9', customUrl }) => {
+  style?: React.CSSProperties;
+}> = ({ barangayName = 'NAVA', className = 'w-9 h-9', customUrl, style }) => {
   const logos = useOfficialLogos();
   const normalized = (barangayName || '').toLowerCase().replace(/[^a-z0-9]/g, '');
   const activeUrl =
@@ -427,6 +446,7 @@ export const SealBarangay: React.FC<{
   if (activeUrl && activeUrl.trim() !== '' && activeUrl !== '/icon.svg') {
     return (
       <img
+        style={style}
         src={activeUrl}
         alt={`Barangay ${barangayName} Official Seal`}
         className={`${className} shrink-0 select-none object-contain rounded-full`}
@@ -439,6 +459,7 @@ export const SealBarangay: React.FC<{
   if (normalized.includes('tuburan')) {
     return (
       <svg
+        style={style}
         viewBox="0 0 100 100"
         className={`${className} shrink-0 select-none shadow-sm rounded-full`}
         fill="none"
@@ -487,6 +508,7 @@ export const SealBarangay: React.FC<{
   if (normalized.includes('nuevaesperanza') || normalized.includes('esperanza')) {
     return (
       <svg
+        style={style}
         viewBox="0 0 100 100"
         className={`${className} shrink-0 select-none shadow-sm rounded-full`}
         fill="none"
@@ -536,6 +558,7 @@ export const SealBarangay: React.FC<{
   // Default: BARANGAY NAVA / General Hinunangan Barangay Seal
   return (
     <svg
+      style={style}
       viewBox="0 0 100 100"
       className={`${className} shrink-0 select-none shadow-sm rounded-full`}
       fill="none"
@@ -586,9 +609,10 @@ export const SealBarangay: React.FC<{
   );
 };
 
-export const SealProvince: React.FC<{ className?: string; customUrl?: string }> = ({
+export const SealProvince: React.FC<{ className?: string; customUrl?: string; style?: React.CSSProperties }> = ({
   className = 'w-9 h-9',
   customUrl,
+  style,
 }) => {
   const logos = useOfficialLogos();
   const activeUrl = customUrl || logos['logo-province'] || logos['cat-province'];
@@ -596,6 +620,7 @@ export const SealProvince: React.FC<{ className?: string; customUrl?: string }> 
   if (activeUrl && activeUrl.trim() !== '' && activeUrl !== '/icon.svg') {
     return (
       <img
+        style={style}
         src={activeUrl}
         alt="Province of Southern Leyte Seal"
         className={`${className} shrink-0 select-none object-contain rounded-full`}
@@ -606,6 +631,7 @@ export const SealProvince: React.FC<{ className?: string; customUrl?: string }> 
 
   return (
     <svg
+      style={style}
       viewBox="0 0 100 100"
       className={`${className} shrink-0 select-none shadow-sm rounded-full`}
       fill="none"

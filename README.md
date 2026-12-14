@@ -1,20 +1,27 @@
-<div align="center">
-<img width="1200" height="475" alt="GHBanner" src="https://ai.google.dev/static/site-assets/images/share-ais-513315318.png" />
-</div>
+# DA Hinunangan Swine Registry & Biosurveillance
 
-# Run and deploy your AI Studio app
+React + Vite frontend with an Express API (`server.ts`, `src/server/app.ts`), backed by Supabase (Postgres + Auth + Storage) and deployed on Vercel. See [deployment.md](deployment.md) for the full Vercel and Supabase setup.
 
-This contains everything you need to run your app locally.
+## Run locally
 
-View your app in AI Studio: https://ai.studio/apps/26d94081-a7b2-47db-97a9-71cd4ff6633e
+1. `npm install`
+2. Copy `.env.example` to `.env.local` and fill in the Supabase values (`DATABASE_URL`, `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY`, `SUPABASE_SECRET_KEY` and the `VITE_` browser values).
+3. `npm run dev`, then open http://localhost:3000.
 
-## Run Locally
+## First Super Admin
 
-**Prerequisites:**  Node.js
+Accounts can only be created by a signed-in administrator, so a new database needs one Super Admin created from the command line:
 
+```bash
+SUPER_ADMIN_EMAIL=you@example.com SUPER_ADMIN_PASSWORD='a strong password' \
+SUPER_ADMIN_NAME='Your Name' SUPER_ADMIN_USERNAME=superadmin \
+npx tsx --env-file=.env.local scripts/create-super-admin.ts
+```
 
-1. Install dependencies:
-   `npm install`
-2. Set the `GEMINI_API_KEY` in [.env.local](.env.local) to your Gemini API key
-3. Run the app:
-   `npm run dev`
+Then sign in at `/superadmin` and create the other accounts under User Accounts.
+
+## Checks
+
+- Type check: `npm run lint`
+- Build: `npm run build`
+- Tests: `npx tsx --test src/**/*.test.ts`

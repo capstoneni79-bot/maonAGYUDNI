@@ -11,6 +11,15 @@ import {
   DEFAULT_FOCAL_VISUAL_CONFIG,
   DEFAULT_AGENT_VISUAL_CONFIG,
 } from '../data/defaultMasterConfig';
+import { storageService } from './storageService';
+
+function authJsonHeaders(): Record<string, string> {
+  const token = storageService.getSessionToken();
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
 
 const STORAGE_KEY_PUBLISHED = 'da_master_system_config_published';
 const STORAGE_KEY_DRAFT = 'da_master_system_config_draft';
@@ -126,7 +135,7 @@ class MasterConfigService {
     // Sync draft with backend non-blockingly
     fetch('/api/config/master/draft', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders(),
       body: JSON.stringify({ draft }),
     }).catch(() => {});
 
@@ -186,10 +195,7 @@ class MasterConfigService {
     try {
       await fetch('/api/config/master/publish', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-user-role': 'super_admin',
-        },
+        headers: authJsonHeaders(),
         body: JSON.stringify({
           config: published,
           summary,
@@ -318,7 +324,7 @@ class MasterConfigService {
     try {
       await fetch(`/api/config/master/restore/${versionNum}`, {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-user-role': 'super_admin' },
+        headers: authJsonHeaders(),
       });
     } catch {}
 
@@ -342,7 +348,7 @@ class MasterConfigService {
     // Push to backend
     fetch('/api/config/master/audit-log', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers: authJsonHeaders(),
       body: JSON.stringify(fullEntry),
     }).catch(() => {});
   }

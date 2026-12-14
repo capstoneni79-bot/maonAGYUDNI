@@ -102,6 +102,14 @@ function getSessionAuthorizationHeader(): Record<string, string> {
 
 
 
+function legalDocumentHeaders(json: boolean): Record<string, string> {
+  const token = currentAuthToken;
+  return {
+    ...(json ? { 'Content-Type': 'application/json' } : {}),
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
 export const storageService = {
   // Empty all records utility while keeping all text, accounts, and barangays
   emptyAllRecordsExceptText(): void {
@@ -1543,11 +1551,7 @@ Prepared for regional trade accreditation and ASF Green Zone maintenance.`,
     try {
       fetch(`/api/legal-documents/${encodeURIComponent(updatedDoc.id)}`, {
         method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-user-role': 'admin',
-          'x-user-name': performedBy || 'System Admin',
-        },
+        headers: legalDocumentHeaders(true),
         body: JSON.stringify(updatedDoc),
       }).catch(err => console.warn('Legal document API update warning:', err));
     } catch {
@@ -1591,11 +1595,7 @@ Prepared for regional trade accreditation and ASF Green Zone maintenance.`,
     try {
       fetch('/api/legal-documents', {
         method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          'x-user-role': 'admin',
-          'x-user-name': performedBy || 'System Admin',
-        },
+        headers: legalDocumentHeaders(true),
         body: JSON.stringify(newDoc),
       }).catch(err => console.warn('Legal document API create warning:', err));
     } catch {
@@ -1627,11 +1627,7 @@ Prepared for regional trade accreditation and ASF Green Zone maintenance.`,
       try {
         fetch(`/api/legal-documents/${encodeURIComponent(id)}`, {
           method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-user-role': 'admin',
-            'x-user-name': performedBy || 'System Admin',
-          },
+          headers: legalDocumentHeaders(true),
           body: JSON.stringify(list[idx]),
         }).catch(err => console.warn('Legal document API archive warning:', err));
       } catch {
@@ -1664,11 +1660,7 @@ Prepared for regional trade accreditation and ASF Green Zone maintenance.`,
       try {
         fetch(`/api/legal-documents/${encodeURIComponent(id)}`, {
           method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            'x-user-role': 'admin',
-            'x-user-name': performedBy || 'System Admin',
-          },
+          headers: legalDocumentHeaders(true),
           body: JSON.stringify(list[idx]),
         }).catch(err => console.warn('Legal document API restore warning:', err));
       } catch {
@@ -1684,10 +1676,7 @@ Prepared for regional trade accreditation and ASF Green Zone maintenance.`,
     try {
       fetch(`/api/legal-documents/${encodeURIComponent(id)}`, {
         method: 'DELETE',
-        headers: {
-          'x-user-role': 'admin',
-          'x-user-name': performedBy || 'System Admin',
-        },
+        headers: legalDocumentHeaders(false),
       }).catch(err => console.warn('Legal document API delete warning:', err));
     } catch {
       // offline fallback

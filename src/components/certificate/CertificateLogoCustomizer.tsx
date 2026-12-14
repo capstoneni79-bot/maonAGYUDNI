@@ -49,6 +49,8 @@ interface CertificateLogoCustomizerProps {
   onChange: (updated: CertificateLogoSettings) => void;
   isOpen: boolean;
   onClose: () => void;
+  /** Persists the settings. When provided, the footer shows a Save button instead of Apply & Close. */
+  onSave?: (updated: CertificateLogoSettings) => Promise<void>;
 }
 
 export const CertificateLogoCustomizer: React.FC<CertificateLogoCustomizerProps> = ({
@@ -56,6 +58,7 @@ export const CertificateLogoCustomizer: React.FC<CertificateLogoCustomizerProps>
   onChange,
   isOpen,
   onClose,
+  onSave,
 }) => {
   const [localSettings, setLocalSettings] = useState<CertificateLogoSettings>({
     ...settings,
@@ -68,6 +71,8 @@ export const CertificateLogoCustomizer: React.FC<CertificateLogoCustomizerProps>
 
   const [activeTab, setActiveTab] = useState<'general' | 'print'>('general');
   const [uploadingField, setUploadingField] = useState<string | null>(null);
+  const [isSaving, setIsSaving] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
 
   useEffect(() => {
     setLocalSettings({
@@ -80,7 +85,27 @@ export const CertificateLogoCustomizer: React.FC<CertificateLogoCustomizerProps>
     });
   }, [settings]);
 
+  useEffect(() => {
+    if (isOpen) setSaveError(null);
+  }, [isOpen]);
+
   if (!isOpen) return null;
+
+  const handleSave = async () => {
+    if (!onSave) {
+      onClose();
+      return;
+    }
+    setIsSaving(true);
+    setSaveError(null);
+    try {
+      await onSave(localSettings);
+    } catch (error) {
+      setSaveError(error instanceof Error ? error.message : 'Unable to save logo settings.');
+    } finally {
+      setIsSaving(false);
+    }
+  };
 
   const updateSetting = (key: keyof CertificateLogoSettings, value: any) => {
     const updated = { ...localSettings, [key]: value };
@@ -729,18 +754,34 @@ export const CertificateLogoCustomizer: React.FC<CertificateLogoCustomizerProps>
         )}
 
         {/* Footer Actions */}
+        {saveError && (
+          <div role="alert" className="text-xs font-semibold text-red-700 bg-red-50 border border-red-200 rounded-lg px-3 py-2">
+            {saveError}
+          </div>
+        )}
         <div className="flex justify-between items-center pt-2 border-t border-stone-100">
           <div className="text-[11px] text-stone-500 flex items-center gap-1">
             <Check className="w-3.5 h-3.5 text-emerald-600" />
-            Changes sync automatically
+            {onSave ? 'Preview updates live. Save to keep changes.' : 'Changes sync automatically'}
           </div>
           <div className="flex gap-2">
+            {onSave && (
+              <button
+                type="button"
+                onClick={onClose}
+                disabled={isSaving}
+                className="px-4 py-2 rounded-xl border border-stone-300 text-slate-700 hover:bg-slate-50 font-bold cursor-pointer text-xs transition disabled:opacity-50"
+              >
+                Cancel
+              </button>
+            )}
             <button
               type="button"
-              onClick={onClose}
-              className="px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold cursor-pointer text-xs shadow-sm transition"
+              onClick={handleSave}
+              disabled={isSaving || uploadingField !== null}
+              className="px-5 py-2 rounded-xl bg-blue-700 hover:bg-blue-800 text-white font-bold cursor-pointer text-xs shadow-sm transition disabled:opacity-50"
             >
-              Apply & Close
+              {onSave ? (isSaving ? 'Saving...' : 'Save & Close') : 'Apply & Close'}
             </button>
           </div>
         </div>

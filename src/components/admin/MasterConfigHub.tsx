@@ -87,6 +87,12 @@ export const MasterConfigHub: React.FC<MasterConfigHubProps> = ({
   };
 
   const [activeHubTab, setActiveHubTab] = useState<string>(() => resolveInitialTab(initialTab));
+
+  // The hub stays mounted while the user moves between its sidebar entries,
+  // so follow initialTab changes instead of only reading it on first render.
+  useEffect(() => {
+    setActiveHubTab(resolveInitialTab(initialTab));
+  }, [initialTab]);
   const [selectedRole, setSelectedRole] = useState<'admin' | 'focal' | 'agent'>('admin');
   const [draftConfig, setDraftConfig] = useState<MasterSystemConfig>(() => masterConfigService.getDraftConfig());
   const [publishedConfig, setPublishedConfig] = useState<MasterSystemConfig>(() => masterConfigService.getConfig());

@@ -126,12 +126,6 @@ export const AuthModal: React.FC<AuthModalProps> = ({
 
         {/* Form Body */}
         <div className="min-h-0 flex-1 space-y-5 overflow-y-auto p-4 sm:p-6">
-          <div className="absolute bottom-3 right-3 flex items-center gap-2 rounded-full border bg-white/90 px-2 py-1 text-[10px] font-semibold shadow-sm backdrop-blur-sm">
-            <span className={`h-2.5 w-2.5 rounded-full ${dbConnectionStatus === 'connected' ? 'bg-emerald-500' : 'bg-red-500'} shadow-sm`} />
-            <span className={dbConnectionStatus === 'connected' ? 'text-emerald-700' : 'text-red-700'}>
-              {dbConnectionStatus === 'connected' ? 'Connected to Database' : 'Database Disconnected'}
-            </span>
-          </div>
           {/* Error Banner */}
           {errorMsg && (
             <div className="p-3.5 rounded-xl bg-red-50 border border-red-200 text-red-800 text-xs flex items-start gap-2 animate-in fade-in">
@@ -228,7 +222,13 @@ export const AuthModal: React.FC<AuthModalProps> = ({
             <span className="flex items-center gap-1">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" /> 256-Bit Local Session Encryption
             </span>
-            <span>Hinunangan LGU</span>
+            {/* Database status sits in the footer row so it never covers other text */}
+            <span role="status" className="flex items-center gap-1.5 rounded-full border bg-white px-2 py-0.5 text-[10px] font-semibold">
+              <span aria-hidden="true" className={`h-2 w-2 rounded-full ${dbConnectionStatus === 'connected' ? 'bg-emerald-500' : 'bg-red-500'}`} />
+              <span className={dbConnectionStatus === 'connected' ? 'text-emerald-700' : 'text-red-700'}>
+                {dbConnectionStatus === 'connected' ? 'Connected to Database' : 'Database Disconnected'}
+              </span>
+            </span>
           </div>
         </div>
       </div>

@@ -58,7 +58,10 @@ export const LegalImportHistoryModal: React.FC<LegalImportHistoryModalProps> = (
     setHistory(storageService.getLegalImportHistory());
 
     setIsLoadingAuditLogs(true);
-    fetch('/api/legal-documents/audit-logs')
+    const token = storageService.getSessionToken();
+    fetch('/api/legal-documents/audit-logs', {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+    })
       .then(res => res.json())
       .then(resData => {
         if (resData?.success && Array.isArray(resData.data)) {

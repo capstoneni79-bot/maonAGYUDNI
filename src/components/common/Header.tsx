@@ -233,12 +233,15 @@ export const Header: React.FC<HeaderProps> = ({
           {/* User Profile Chip & Sign Out Button (When logged in) */}
           {currentUser && currentRole !== 'landing' && (
             <div className="flex items-center gap-1 sm:gap-2 pl-1 sm:pl-2 border-l border-stone-200">
-              <div className="w-8 h-8 rounded-xl bg-emerald-800 text-white font-black text-xs flex items-center justify-center shadow-2xs">
-                {currentUser.fullName ? currentUser.fullName.charAt(0).toUpperCase() : 'U'}
+              <div
+                aria-hidden="true"
+                className="w-8 h-8 rounded-xl bg-emerald-800 text-white font-black text-xs flex items-center justify-center shadow-2xs"
+              >
+                {(currentUser.fullName || currentUser.name || currentUser.username || 'U').charAt(0).toUpperCase()}
               </div>
               <div className="hidden md:block text-left leading-tight">
                 <p className="text-xs font-bold text-stone-900 truncate max-w-[150px]">
-                  {currentUser.fullName}
+                  {currentUser.fullName || currentUser.name || currentUser.username}
                 </p>
                 <p className="text-[10px] text-stone-500 font-medium">
                   {currentUser.role === 'super_admin'

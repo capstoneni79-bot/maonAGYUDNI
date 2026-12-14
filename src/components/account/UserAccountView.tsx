@@ -115,7 +115,8 @@ export const UserAccountView: React.FC<UserAccountViewProps> = ({
   };
 
   const isFocal = currentUser?.role === 'focal';
-  const isAdmin = currentUser?.role === 'admin';
+  const isSuperAdmin = currentUser?.role === 'super_admin';
+  const isAdmin = currentUser?.role === 'admin' || isSuperAdmin;
   const isAgent = currentUser?.role === 'agent';
 
   return (
@@ -148,6 +149,8 @@ export const UserAccountView: React.FC<UserAccountViewProps> = ({
                 <ShieldCheck className="w-3.5 h-3.5" />
                 {isFocal
                   ? 'Barangay Agricultural Focal Person'
+                  : isSuperAdmin
+                  ? 'System Super Administrator'
                   : isAdmin
                   ? 'System Administrator / MAO Officer'
                   : 'Accredited Livestock Agent / Trader'}

@@ -42,6 +42,7 @@ export const ceb: Record<string, string> = {
   role_agent: 'Negosyante sa Hayop (Trader)',
   role_public: 'Publikong Portal',
   role_admin_full: 'Agrikulturista sa Munisipyo / Pangulo sa MAO',
+  role_super_admin_full: 'Super Administrador sa Sistema',
   role_focal_full: 'Focal Person sa Munisipyo / Field Office',
   role_agent_full: 'Lisensyadong Negosyante sa Baboy / Ahente',
 

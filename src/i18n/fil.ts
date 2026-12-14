@@ -42,6 +42,7 @@ export const fil: Record<string, string> = {
   role_agent: 'Mangangalakal ng Hayop (Trader)',
   role_public: 'Pampublikong Portal',
   role_admin_full: 'Agrikulturista ng Bayan / Pinuno ng MAO',
+  role_super_admin_full: 'Super Administrator ng Sistema',
   role_focal_full: 'Focal Person ng Bayan / Field Office',
   role_agent_full: 'Lisensyadong Mangangalakal ng Baboy / Ahente',
 

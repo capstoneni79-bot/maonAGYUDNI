@@ -20,6 +20,14 @@ import {
 } from 'lucide-react';
 import { storageService } from '../../services/storageService';
 
+function getDatabaseAdminHeaders(): Record<string, string> {
+  const token = storageService.getSessionToken();
+  return {
+    'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
+  };
+}
+
 export const DatabaseConfiguration: React.FC = () => {
   const [connectionString, setConnectionString] = useState('');
   const [dbHost, setDbHost] = useState(() => {
@@ -117,7 +125,7 @@ export const DatabaseConfiguration: React.FC = () => {
     try {
       const res = await fetch('/api/admin/database/test', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getDatabaseAdminHeaders(),
         body: JSON.stringify({ connectionString: uriToTest }),
       });
 
@@ -165,7 +173,7 @@ export const DatabaseConfiguration: React.FC = () => {
     try {
       const res = await fetch('/api/admin/database/save', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: getDatabaseAdminHeaders(),
         body: JSON.stringify({ connectionString: uriToSave }),
       });
       const data = await res.json().catch(() => null);
