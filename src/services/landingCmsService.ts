@@ -29,8 +29,10 @@ let draftSnapshot = publishedSnapshot;
 
 function getAuthHeaders(): Record<string, string> {
   const user = storageService.getCurrentUser();
+  const token = storageService.getSessionToken();
   return {
     'Content-Type': 'application/json',
+    ...(token ? { Authorization: `Bearer ${token}` } : {}),
     ...(user ? {
       'x-user-role': user.role,
       'x-user-id': user.id,

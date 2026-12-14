@@ -10,6 +10,20 @@ declare global {
 }
 
 /**
+ * Reads the PostgreSQL connection string. DATABASE_URL is preferred;
+ * SUPABASE_DATABASE_URL and POSTGRES_URL (set by the Vercel Supabase
+ * integration) are accepted so the health check and the pool agree.
+ */
+export function getConfiguredDatabaseUrl(): string | undefined {
+  return (
+    process.env.DATABASE_URL?.trim() ||
+    process.env.SUPABASE_DATABASE_URL?.trim() ||
+    process.env.POSTGRES_URL?.trim() ||
+    undefined
+  );
+}
+
+/**
  * Creates the application's database connection pool.
  *
  * PRODUCTION:
@@ -25,7 +39,7 @@ export const createPool = () => {
     return global._postgresPool;
   }
 
-  const databaseUrl = process.env.DATABASE_URL?.trim();
+  const databaseUrl = getConfiguredDatabaseUrl();
 
   // =========================================================
   // PRODUCTION
@@ -34,7 +48,7 @@ export const createPool = () => {
   if (process.env.NODE_ENV === 'production') {
     if (!databaseUrl) {
       throw new Error(
-        'DATABASE_URL is not configured. Add DATABASE_URL to Vercel Environment Variables.'
+        'DATABASE_URL is not configured. Add DATABASE_URL (or POSTGRES_URL) to Vercel Environment Variables.'
       );
     }
 
@@ -110,10 +124,34 @@ export const createPool = () => {
 /**
  * SINGLE application database pool.
  *
+ * This is a stable handle that always forwards to the CURRENT pool
+ * (global._postgresPool). The pool is created on first use, so a missing
+ * DATABASE_URL surfaces as a request error (and in /api/health) instead of
+ * crashing the whole server at import time. When the admin switches the
+ * connection with updateDatabaseConnection(), every module that imported
+ * `pool` or `db` automatically uses the new pool.
+ *
  * IMPORTANT:
  * Do not declare pool or createPool again anywhere below.
  */
-export const pool = createPool();
+export const pool: Pool = new Proxy(Object.create(Pool.prototype) as Pool, {
+  get(_target, property) {
+    // Answer type probes (drizzle's config detection) without opening a pool.
+    if (property === 'constructor') return Pool;
+    const current = createPool();
+    const value = Reflect.get(current, property, current);
+    return typeof value === 'function' ? value.bind(current) : value;
+  },
+  set(_target, property, value) {
+    return Reflect.set(createPool(), property, value);
+  },
+  defineProperty(_target, property, descriptor) {
+    return Reflect.defineProperty(createPool(), property, { ...descriptor, configurable: true });
+  },
+  deleteProperty(_target, property) {
+    return Reflect.deleteProperty(createPool(), property);
+  },
+});
 
 /**
  * Drizzle database instance.
@@ -184,6 +222,7 @@ export async function updateDatabaseConnection(
 
     process.env.DATABASE_URL = cleanedConnectionString;
 
+    initPromise = null;
     await initPostgresTables();
 
     return {
@@ -319,7 +358,26 @@ export async function persistLocalDatabase(): Promise<void> {}
  * Initializes all required PostgreSQL tables
  * on Supabase or local PostgreSQL.
  */
-export async function initPostgresTables(): Promise<boolean> {
+let initPromise: Promise<boolean> | null = null;
+
+/**
+ * Runs table initialization once per process. Concurrent callers (server.ts,
+ * createApp() and the Vercel entry all call this at startup) share the same
+ * run instead of racing each other with CREATE TABLE statements, which caused
+ * "duplicate key value violates unique constraint pg_type_typname_nsp_index".
+ * A failed run is not cached, so the next call retries.
+ */
+export function initPostgresTables(): Promise<boolean> {
+  if (!initPromise) {
+    initPromise = runInitPostgresTables().then(ok => {
+      if (!ok) initPromise = null;
+      return ok;
+    });
+  }
+  return initPromise;
+}
+
+async function runInitPostgresTables(): Promise<boolean> {
   try {
     const client = await pool.connect();
 
@@ -606,6 +664,46 @@ export async function initPostgresTables(): Promise<boolean> {
           value JSONB,
           updated_at TIMESTAMP DEFAULT now()
         );
+
+        -- Databases created from supabase/migrations/001 have
+        -- system_settings(setting_key, setting_value) instead of the
+        -- (key, value) columns the app reads and writes. Add the app's
+        -- columns, copy existing values over, and keep both in sync.
+        DO $settings_compat$
+        BEGIN
+          IF EXISTS (
+            SELECT 1 FROM information_schema.columns
+            WHERE table_schema = current_schema()
+              AND table_name = 'system_settings'
+              AND column_name = 'setting_key'
+          ) THEN
+            ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS key TEXT;
+            ALTER TABLE system_settings ADD COLUMN IF NOT EXISTS value JSONB;
+            UPDATE system_settings
+              SET key = COALESCE(key, setting_key),
+                  value = COALESCE(value, setting_value)
+              WHERE key IS NULL OR value IS NULL;
+            CREATE UNIQUE INDEX IF NOT EXISTS system_settings_key_uidx
+              ON system_settings (key);
+
+            CREATE OR REPLACE FUNCTION system_settings_sync_legacy_columns()
+            RETURNS trigger LANGUAGE plpgsql AS $fn$
+            BEGIN
+              NEW.key := COALESCE(NEW.key, NEW.setting_key);
+              NEW.setting_key := COALESCE(NEW.key, NEW.setting_key);
+              NEW.value := COALESCE(NEW.value, NEW.setting_value);
+              NEW.setting_value := COALESCE(NEW.value, NEW.setting_value, '{}'::jsonb);
+              RETURN NEW;
+            END;
+            $fn$;
+
+            DROP TRIGGER IF EXISTS trg_system_settings_sync_legacy ON system_settings;
+            CREATE TRIGGER trg_system_settings_sync_legacy
+              BEFORE INSERT OR UPDATE ON system_settings
+              FOR EACH ROW EXECUTE FUNCTION system_settings_sync_legacy_columns();
+          END IF;
+        END
+        $settings_compat$;
 
 
         -- =====================================================

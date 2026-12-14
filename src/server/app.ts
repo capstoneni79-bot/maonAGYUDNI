@@ -139,28 +139,25 @@ export function createApp() {
   app.use(express.urlencoded({ extended: true, limit: '30mb' }));
 
   app.use(async (req, res, next) => {
-    const requiresSession =
-      /^\/api\/(?:swine(?:-records)?|sync|registry-schema|module-data|accounts|certificates|reports)(?:\/|$)/.test(req.path) ||
-      /^\/api\/auth\/(?:profile|superadmin-profile)$/.test(req.path) ||
-      /^\/api\/admin\/registry-form-schema(?:\/|$)/.test(req.path) ||
-      ((req.path === '/api/barangays' || req.path.startsWith('/api/barangays/')) && req.method !== 'GET');
-    if (!requiresSession) return next();
-    // Only check routes starting with /api/ or /health
-    if (!req.path.startsWith('/api/') && req.path !== '/health') {
+    // Only check API routes.
+    if (!req.path.startsWith('/api/')) {
       return next();
     }
 
-    // Explicitly allowed public routes that do NOT require an active session
-    const isPublicRoute =
-      req.path === '/health' ||
-      req.path === '/api/health' ||
-      req.path === '/api/auth/login' ||
-      req.path === '/api/landing-cms/published' ||
-      (req.path === '/api/landing-config' && req.method === 'GET') ||
-      (req.path === '/api/landing/settings' && req.method === 'GET') ||
-      req.path === '/api/legal-documents' ||
-      req.path === '/api/public/assistant/chat' ||
-      (req.path === '/api/barangays' && req.method === 'GET');
+    // Routes that reject requests without a valid session. Every other /api
+    // route still resolves the signed-in user when a Bearer token is sent,
+    // so per-route role checks (getUserSecurityContext) see the real role
+    // instead of treating every request as a guest.
+    const requiresSession =
+      /^\/api\/(?:swine(?:-records)?|sync|registry-schema|module-data|accounts|certificates|reports|messages|users|farmers)(?:\/|$)/.test(req.path) ||
+      /^\/api\/auth\/(?:profile|superadmin-profile)$/.test(req.path) ||
+      /^\/api\/admin\//.test(req.path) ||
+      (/^\/api\/config\/master\//.test(req.path) && req.method !== 'GET') ||
+      ((req.path === '/api/barangays' || req.path.startsWith('/api/barangays/')) && req.method !== 'GET');
+
+    // Without a valid session these routes fall through as a guest and the
+    // route's own role check decides what a guest may do.
+    const isPublicRoute = !requiresSession;
 
     const authorization = req.headers.authorization || '';
     const token = authorization.startsWith('Bearer ') ? authorization.slice(7) : '';
@@ -2670,6 +2667,10 @@ export function createApp() {
   });
 
   app.post('/api/config/master/draft', async (req, res) => {
+    const user = getUserSecurityContext(req);
+    if (!user.isSuperAdmin) {
+      return res.status(403).json({ success: false, error: 'You do not have permission to access this resource.' });
+    }
     try {
       const { draft } = req.body || {};
       if (draft) {
