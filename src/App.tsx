@@ -329,8 +329,14 @@ export default function App() {
     }
 
     try {
-      const { records } = await storageService.fetchSwineRecords();
-      setSwineList(records);
+      // Swine records require a signed-in session; visitors on the public
+      // landing page would only get a 401 and a console error.
+      if (!storageService.getCurrentUser()) {
+        setSwineList(storageService.isEffectiveOffline() ? storageService.getSwineRecords() : []);
+      } else {
+        const { records } = await storageService.fetchSwineRecords();
+        setSwineList(records);
+      }
     } catch {
       setSwineList(storageService.isEffectiveOffline() ? storageService.getSwineRecords() : []);
     }
@@ -340,7 +346,7 @@ export default function App() {
     const unread = msgs.filter(m => {
       const isRead = m.isRead || (currUser?.id && m.readBy?.includes(currUser.id));
       if (isRead) return false;
-      if (currUser?.role === 'admin') return true;
+      if (currUser?.role === 'admin' || currUser?.role === 'super_admin') return true;
       const targetBg = (m.recipientBarangay || m.targetBarangay || 'all').toLowerCase();
       const userBg = (currUser?.assignedBarangay || '').toLowerCase();
       if (currUser?.role === 'focal' && userBg) {

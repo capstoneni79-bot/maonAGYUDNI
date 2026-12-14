@@ -34,7 +34,7 @@ export const MessagingCenter: React.FC<MessagingCenterProps> = ({
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedMessage, setSelectedMessage] = useState<MessageItem | null>(messages[0] || null);
 
-  const isAdmin = currentUser?.role === 'admin';
+  const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin';
   const focalBarangay = currentUser?.assignedBarangay;
 
   // Filter messages visible to current user

@@ -77,7 +77,7 @@ export const ASFOrdinanceModule: React.FC<ASFOrdinanceModuleProps> = ({
   const [isImportHistoryOpen, setIsImportHistoryOpen] = useState(false);
   const [isOriginalViewerOpen, setIsOriginalViewerOpen] = useState(false);
 
-  const isAdmin = currentUser?.role === 'admin';
+  const isAdmin = currentUser?.role === 'admin' || currentUser?.role === 'super_admin';
 
   const showToast = (msg: string) => {
     setSuccessToast(msg);

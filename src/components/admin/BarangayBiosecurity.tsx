@@ -251,7 +251,7 @@ export const BarangayBiosecurity: React.FC<BarangayBiosecurityProps> = ({
   const authorizedBarangays = useMemo(() => {
     const role = (currentRole || currentUser?.role || '').toLowerCase();
     const isSuperAdmin = role === 'superadmin' || role === 'super_admin' || currentUser?.role === 'super_admin';
-    const isAdmin = role === 'admin' || currentUser?.role === 'admin';
+    const isAdmin = role === 'admin' || currentUser?.role === 'admin' || currentUser?.role === 'super_admin';
 
     if (isSuperAdmin || isAdmin) {
       return barangays;

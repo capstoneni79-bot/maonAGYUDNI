@@ -42,6 +42,7 @@ export const en = {
   role_agent: 'Livestock Trader',
   role_public: 'Public Portal',
   role_admin_full: 'Municipal Agriculturist / MAO Head',
+  role_super_admin_full: 'System Super Administrator',
   role_focal_full: 'Municipal Focal Person / Field Office',
   role_agent_full: 'Licensed Livestock Trader / Agent',
 

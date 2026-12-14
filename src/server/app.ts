@@ -153,6 +153,7 @@ export function createApp() {
       /^\/api\/auth\/(?:profile|superadmin-profile)$/.test(req.path) ||
       /^\/api\/admin\//.test(req.path) ||
       (/^\/api\/config\/master\//.test(req.path) && req.method !== 'GET') ||
+      (/^\/api\/legal-documents(?:\/|$)/.test(req.path) && (req.method !== 'GET' || req.path === '/api/legal-documents/audit-logs')) ||
       ((req.path === '/api/barangays' || req.path.startsWith('/api/barangays/')) && req.method !== 'GET');
 
     // Without a valid session these routes fall through as a guest and the
@@ -2921,8 +2922,123 @@ export function createApp() {
   // =========================================================================
   // 10. LEGAL DOCUMENTS & ASF REGULATIONS API
   // =========================================================================
-  app.get('/api/legal-documents', (_req, res) => {
-    res.json({ success: true, count: ALL_ASF_REGULATIONS.length, data: ALL_ASF_REGULATIONS });
+  // Edited legal documents are stored as one list in system_settings. Until an
+  // administrator saves a change, the built-in ASF regulations are served.
+  const LEGAL_DOCUMENTS_KEY = 'asf_legal_documents';
+  const LEGAL_AUDIT_LOGS_KEY = 'asf_legal_document_audit_logs';
+  const MAX_LEGAL_AUDIT_LOGS = 500;
+
+  const readLegalDocuments = async (): Promise<any[]> => {
+    const stored = await getSystemSetting<any[]>(LEGAL_DOCUMENTS_KEY, []);
+    return Array.isArray(stored) && stored.length > 0 ? stored : [...ALL_ASF_REGULATIONS];
+  };
+
+  const appendLegalAuditLog = async (
+    user: ReturnType<typeof getUserSecurityContext>,
+    action: 'create' | 'update' | 'archive' | 'restore' | 'delete',
+    doc: { id?: string; title?: string } | undefined,
+    details: string,
+  ) => {
+    const logs = (await getSystemSetting<any[]>(LEGAL_AUDIT_LOGS_KEY, [])) || [];
+    const entry = {
+      id: `legal-audit-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+      action,
+      documentId: doc?.id || '',
+      documentTitle: doc?.title || '',
+      user: user.username,
+      role: user.role,
+      timestamp: new Date().toISOString(),
+      details,
+    };
+    await setSystemSetting(LEGAL_AUDIT_LOGS_KEY, [entry, ...logs].slice(0, MAX_LEGAL_AUDIT_LOGS));
+  };
+
+  const isValidLegalDocument = (doc: any): boolean =>
+    Boolean(doc && typeof doc === 'object' && typeof doc.id === 'string' && doc.id.trim() && typeof doc.title === 'string');
+
+  app.get('/api/legal-documents', async (_req, res) => {
+    try {
+      const data = await readLegalDocuments();
+      return res.json({ success: true, count: data.length, data });
+    } catch (err: any) {
+      console.warn('Legal documents read notice:', err?.message || err);
+      return res.json({ success: true, count: ALL_ASF_REGULATIONS.length, data: ALL_ASF_REGULATIONS });
+    }
+  });
+
+  app.get('/api/legal-documents/audit-logs', async (req, res) => {
+    const user = getUserSecurityContext(req);
+    if (!user.isAdmin) {
+      return res.status(403).json({ success: false, error: 'Only administrators can view legal document audit logs.' });
+    }
+    const logs = (await getSystemSetting<any[]>(LEGAL_AUDIT_LOGS_KEY, [])) || [];
+    return res.json({ success: true, count: logs.length, data: logs });
+  });
+
+  app.post('/api/legal-documents', async (req, res) => {
+    const user = getUserSecurityContext(req);
+    if (!user.isAdmin) {
+      return res.status(403).json({ success: false, error: 'Only administrators can add legal documents.' });
+    }
+    const doc = req.body;
+    if (!isValidLegalDocument(doc)) {
+      return res.status(400).json({ success: false, error: 'A legal document needs an id and a title.' });
+    }
+    try {
+      const list = await readLegalDocuments();
+      const next = [doc, ...list.filter(item => item?.id !== doc.id)];
+      await setSystemSetting(LEGAL_DOCUMENTS_KEY, next);
+      await appendLegalAuditLog(user, 'create', doc, `Added "${doc.title}".`);
+      return res.status(201).json({ success: true, data: doc });
+    } catch (err: any) {
+      console.error('Legal document create error:', err?.message || err);
+      return res.status(500).json({ success: false, error: 'Unable to save the legal document.' });
+    }
+  });
+
+  app.put('/api/legal-documents/:id', async (req, res) => {
+    const user = getUserSecurityContext(req);
+    if (!user.isAdmin) {
+      return res.status(403).json({ success: false, error: 'Only administrators can edit legal documents.' });
+    }
+    const doc = { ...req.body, id: req.params.id };
+    if (!isValidLegalDocument(doc)) {
+      return res.status(400).json({ success: false, error: 'A legal document needs an id and a title.' });
+    }
+    try {
+      const list = await readLegalDocuments();
+      const previous = list.find(item => item?.id === doc.id);
+      const next = previous ? list.map(item => (item?.id === doc.id ? doc : item)) : [doc, ...list];
+      await setSystemSetting(LEGAL_DOCUMENTS_KEY, next);
+      const action = previous && previous.status !== doc.status
+        ? (doc.status === 'archived' ? 'archive' : 'restore')
+        : 'update';
+      await appendLegalAuditLog(user, action, doc, `${action === 'update' ? 'Updated' : action === 'archive' ? 'Archived' : 'Restored'} "${doc.title}".`);
+      return res.json({ success: true, data: doc });
+    } catch (err: any) {
+      console.error('Legal document update error:', err?.message || err);
+      return res.status(500).json({ success: false, error: 'Unable to update the legal document.' });
+    }
+  });
+
+  app.delete('/api/legal-documents/:id', async (req, res) => {
+    const user = getUserSecurityContext(req);
+    if (!user.isAdmin) {
+      return res.status(403).json({ success: false, error: 'Only administrators can delete legal documents.' });
+    }
+    try {
+      const list = await readLegalDocuments();
+      const target = list.find(item => item?.id === req.params.id);
+      if (!target) {
+        return res.status(404).json({ success: false, error: 'Legal document not found.' });
+      }
+      await setSystemSetting(LEGAL_DOCUMENTS_KEY, list.filter(item => item?.id !== req.params.id));
+      await appendLegalAuditLog(user, 'delete', target, `Deleted "${target.title}".`);
+      return res.json({ success: true, message: 'Legal document deleted.' });
+    } catch (err: any) {
+      console.error('Legal document delete error:', err?.message || err);
+      return res.status(500).json({ success: false, error: 'Unable to delete the legal document.' });
+    }
   });
 
   // =========================================================================

@@ -109,7 +109,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
 
   const isAgent = currentRole === 'agent' || currentUser?.role === 'agent';
   const isSuperAdmin = currentRole === 'super_admin' || currentUser?.role === 'super_admin';
-  const isAdmin = currentRole === 'admin' || currentUser?.role === 'admin';
+  const isAdmin = currentRole === 'admin' || currentUser?.role === 'admin' || currentUser?.role === 'super_admin';
 
   return (
     <div
@@ -219,7 +219,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
               style={{ color: theme.menuTextColor || '#cbd5e1' }}
             >
               {currentUser
-                ? currentUser.role === 'admin'
+                ? currentUser.role === 'super_admin'
+                  ? t('role_super_admin_full')
+                  : currentUser.role === 'admin'
                   ? t('role_admin_full')
                   : currentUser.role === 'focal'
                   ? `${t('role_focal')} - Brgy. ${currentUser.assignedBarangay || 'Field'}`

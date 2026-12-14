@@ -9,7 +9,8 @@
     "start": "node dist/server.cjs",
     "preview": "vite preview",
     "clean": "rm -rf dist api/index.js api/index.js.map",
-    "lint": "tsc --noEmit"
+    "lint": "tsc --noEmit",
+    "create-super-admin": "tsx scripts/create-super-admin.ts"
   },
   "dependencies": {
     "@google/genai": "^2.4.0",
