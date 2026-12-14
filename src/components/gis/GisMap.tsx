@@ -469,6 +469,44 @@ const LeafletGisMap: React.FC<LeafletGisMapProps> = ({
 
     const storedBgys = getStoredBarangayBoundaries();
 
+    // Barangay labels: in the town centre many small barangays sit close
+    // together and their labels overlapped into an unreadable pile. Place
+    // labels greedily (selected first, then larger/rural before urban) and
+    // skip any label whose box would overlap one already placed. Zooming in
+    // re-runs this, so hidden labels appear once there is room.
+    const map = mapInstanceRef.current;
+    const placedLabelBoxes: Array<{ x1: number; y1: number; x2: number; y2: number }> = [];
+    const labelFits = (name: string, isUrban: boolean, lat: number, lng: number, force: boolean): boolean => {
+      if (!map) return true;
+      const point = map.latLngToContainerPoint([lat, lng]);
+      const width = name.length * 6.6 + (isUrban ? 44 : 24);
+      const height = 20;
+      const box = { x1: point.x - width / 2, y1: point.y - height / 2, x2: point.x + width / 2, y2: point.y + height / 2 };
+      const overlaps = placedLabelBoxes.some(o => box.x1 < o.x2 && box.x2 > o.x1 && box.y1 < o.y2 && box.y2 > o.y1);
+      if (overlaps && !force) return false;
+      placedLabelBoxes.push(box);
+      return true;
+    };
+    const isSelectedName = (name: string) =>
+      Boolean(
+        (selectedBarangay && name.toLowerCase() === selectedBarangay.toLowerCase()) ||
+        (selectedBarangayFilter !== 'all' && name.toLowerCase() === selectedBarangayFilter.toLowerCase())
+      );
+    const labelOrder = [...HINUNANGAN_BARANGAYS].sort((a, b) => {
+      const selectedDiff = Number(isSelectedName(b.name)) - Number(isSelectedName(a.name));
+      if (selectedDiff !== 0) return selectedDiff;
+      return Number(a.isUrban) - Number(b.isUrban);
+    });
+    const labelledBarangays = new Set<string>();
+    if (showLabels) {
+      labelOrder.forEach(b => {
+        if (authorizedBarangayName && b.name.toLowerCase() !== authorizedBarangayName.toLowerCase()) return;
+        if (labelFits(b.name, b.isUrban, b.latitude, b.longitude, isSelectedName(b.name))) {
+          labelledBarangays.add(b.name);
+        }
+      });
+    }
+
     HINUNANGAN_BARANGAYS.forEach(b => {
       // Focal Person: Render ONLY assigned barangay boundary
       if (authorizedBarangayName && b.name.toLowerCase() !== authorizedBarangayName.toLowerCase()) {
@@ -504,8 +542,8 @@ const LeafletGisMap: React.FC<LeafletGisMapProps> = ({
         poly.bringToFront();
       }
 
-      // Label
-      if (showLabels) {
+      // Label (only where it does not collide with another label)
+      if (showLabels && labelledBarangays.has(b.name)) {
         const labelMarker = L.marker([b.latitude, b.longitude], {
           icon: createBarangayTextLabel(b.name, b.isUrban, riskLevel, isSelected),
           interactive: true,
@@ -515,7 +553,7 @@ const LeafletGisMap: React.FC<LeafletGisMapProps> = ({
         labelMarker.addTo(labelsLayerGroupRef.current!);
       }
     });
-  }, [showBoundaries, showLabels, boundaryOpacity, authorizedBarangayName, allBarangayMetrics, handleBarangayClick, selectedBarangay, selectedBarangayFilter, showHeatmap, heatmapMode]);
+  }, [showBoundaries, showLabels, boundaryOpacity, authorizedBarangayName, allBarangayMetrics, handleBarangayClick, selectedBarangay, selectedBarangayFilter, showHeatmap, heatmapMode, currentZoom]);
 
   // 3. Render Heatmap Layer (Multi-layer soft radial gradient heatmap matching professional style)
   useEffect(() => {
@@ -836,8 +874,8 @@ const LeafletGisMap: React.FC<LeafletGisMapProps> = ({
         </div>
       )}
 
-      {/* Role / Assigned Barangay Indicator Badge */}
-      <div className="absolute top-3 left-3 z-30 flex items-center gap-2">
+      {/* Role / Assigned Barangay Indicator Badge (bottom-left, clear of the toolbar) */}
+      <div className="absolute bottom-3 left-3 z-30 flex max-w-[calc(100%-1.5rem)] items-center gap-2">
         <div className="bg-stone-900/90 text-white px-3 py-1.5 rounded-xl border border-stone-700 shadow-md backdrop-blur-md flex items-center gap-2 text-xs">
           {isFocal ? (
             <>
@@ -859,7 +897,7 @@ const LeafletGisMap: React.FC<LeafletGisMapProps> = ({
       </div>
 
       {/* Top Right Controls & Search */}
-      <div className="absolute top-3 right-3 z-30 flex items-center gap-2">
+      <div className="absolute top-3 right-3 z-30 flex max-w-[calc(100%-1.5rem)] flex-wrap items-center justify-end gap-2">
         {/* Search Bar */}
         <div className="relative">
           <div className="flex items-center bg-stone-900/90 border border-stone-700 rounded-xl px-2.5 py-1.5 shadow-md backdrop-blur-md text-xs text-white">
