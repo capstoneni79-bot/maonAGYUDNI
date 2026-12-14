@@ -1,4 +1,11 @@
-import { supabase } from './supabaseClient';
+import { supabase as supabaseClient } from '../lib/supabase';
+
+function requireSupabase() {
+  if (!supabaseClient) {
+    throw new Error('Supabase is not configured. Set VITE_SUPABASE_URL and VITE_SUPABASE_PUBLISHABLE_KEY.');
+  }
+  return supabaseClient;
+}
 import { CertificateLogoSettings } from '../components/certificate/CertificateLogoCustomizer';
 import { CertificateData } from '../components/certificate/BarangayCertificateView';
 
@@ -45,7 +52,8 @@ export function mapDbToLogoSettings(row: any, fallbackBrgy: string): Certificate
 
 export const certificateService = {
   async getLogoSettings(barangayName: string): Promise<CertificateLogoSettings> {
-    const { data, error } = await supabase
+    if (!supabaseClient) return mapDbToLogoSettings(null, barangayName);
+    const { data, error } = await supabaseClient
       .from('certificate_logo_settings')
       .select('*')
       .ilike('barangay_name', barangayName.trim())
@@ -81,7 +89,7 @@ export const certificateService = {
       print_hide_center_logo: settings.printHideCenterLogo ?? false,
     };
 
-    const { error } = await supabase
+    const { error } = await requireSupabase()
       .from('certificate_logo_settings')
       .upsert(payload, { onConflict: 'barangay_name' });
 
@@ -91,7 +99,7 @@ export const certificateService = {
   async issueCertificate(data: CertificateData, settings: CertificateLogoSettings): Promise<string> {
     const certNumber = data.certificateNo || `CERT-${Date.now().toString().slice(-6)}`;
 
-    const { data: record, error } = await supabase
+    const { data: record, error } = await requireSupabase()
       .from('issued_certificates')
       .insert({
         certificate_no: certNumber,
