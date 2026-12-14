@@ -56,7 +56,14 @@ import {
   generateTranslatedLabels,
   normalizeHeader,
   validateImportRow,
+  ImportRowOptions,
 } from '../../utils/columnMatcher';
+import {
+  JsonImportStats,
+  MAX_JSON_IMPORT_BYTES,
+  MAX_NEW_FIELDS_PER_IMPORT,
+  parseJsonImport,
+} from '../../utils/jsonImport';
 import { getFieldKey, toFieldKey } from '../../utils/registryFieldUtils';
 import { isValidPigIdTag } from '../../utils/swineRegistryLogic';
 
@@ -93,6 +100,7 @@ export const ImportSwineModal: React.FC<ImportSwineModalProps> = ({
   const [rawHeaders, setRawHeaders] = useState<string[]>([]);
   const [rawRows, setRawRows] = useState<Record<string, any>[]>([]);
   const [fileReadError, setFileReadError] = useState<string | null>(null);
+  const [jsonImportStats, setJsonImportStats] = useState<JsonImportStats | null>(null);
   const [isReadingFile, setIsReadingFile] = useState<boolean>(false);
 
   // Active Form Schema (core + dynamic fields)
@@ -124,7 +132,7 @@ export const ImportSwineModal: React.FC<ImportSwineModalProps> = ({
   const [showMissingFieldsAlert, setShowMissingFieldsAlert] = useState<boolean>(true);
 
   // Custom Target Section for New Fields
-  const [targetSectionId, setTargetSectionId] = useState<string>('sec_swine_info');
+  const [targetSectionId, setTargetSectionId] = useState<string>('sec_additional');
 
   const fileInputRef = useRef<HTMLInputElement>(null);
 
@@ -143,12 +151,11 @@ export const ImportSwineModal: React.FC<ImportSwineModalProps> = ({
       setMappings([]);
       setValidationResults([]);
       setFileReadError(null);
+      setJsonImportStats(null);
       setEditingMappingIndex(null);
       setImportProgress(0);
     }
   }, [isOpen]);
-
-  if (!isOpen) return null;
 
   // Existing ear tags set for fast lookup
   const existingEarTags = new Set<string>(
@@ -200,20 +207,15 @@ export const ImportSwineModal: React.FC<ImportSwineModalProps> = ({
     try {
       let jsonData: Record<string, any>[];
       if (selectedFile.name.toLowerCase().endsWith('.json')) {
-        const parsed = JSON.parse(await selectedFile.text());
-        const inputRows = Array.isArray(parsed) ? parsed : parsed?.records ?? parsed?.data;
-        if (!Array.isArray(inputRows)) {
-          throw new Error('JSON must contain an array of records or a records/data array property.');
+        if (selectedFile.size > MAX_JSON_IMPORT_BYTES) {
+          throw new Error(`JSON file is too large. The limit is ${Math.round(MAX_JSON_IMPORT_BYTES / 1024 / 1024)} MB.`);
         }
-        jsonData = inputRows
-          .filter(row => row && typeof row === 'object' && !Array.isArray(row))
-          .map(row => {
-            const { customFields, ...coreFields } = row;
-            return customFields && typeof customFields === 'object' && !Array.isArray(customFields)
-              ? { ...coreFields, ...customFields }
-              : coreFields;
-          });
+        // Flattens nested objects/arrays, merges customFields, and sanitizes keys and values.
+        const parsedJson = parseJsonImport(await selectedFile.text());
+        jsonData = parsedJson.rows;
+        setJsonImportStats(parsedJson.stats);
       } else {
+        setJsonImportStats(null);
         const data = await selectedFile.arrayBuffer();
         const workbook = XLSX.read(data, { type: 'array', cellDates: true, cellNF: false, cellText: false });
 
@@ -335,9 +337,31 @@ export const ImportSwineModal: React.FC<ImportSwineModalProps> = ({
     });
   };
 
+  // Defaults for rows/columns the file does not provide
+  const buildImportRowOptions = (): ImportRowOptions => {
+    const mappedKeys = new Set(
+      mappings.filter(m => m.matchStatus !== 'ignored').map(m => m.targetFieldKey)
+    );
+    const fieldDefaults: Record<string, string | number | boolean> = {};
+    (formSchema.sections || []).forEach(sec => {
+      (sec.fields || []).forEach(fld => {
+        const key = getFieldKey(fld);
+        const isCore = CORE_SWINE_FIELDS.some(c => c.key === key);
+        if (!isCore && !mappedKeys.has(key) && fld.defaultValue !== undefined && fld.defaultValue !== null && fld.defaultValue !== '') {
+          fieldDefaults[key] = fld.defaultValue as string | number | boolean;
+        }
+      });
+    });
+    return {
+      defaultBarangay: currentUser?.role === 'focal' && currentUser.assignedBarangay ? currentUser.assignedBarangay : undefined,
+      fieldDefaults,
+    };
+  };
+
   // Trigger Full Row Validation
   const handleProceedToValidation = () => {
     const seenBatchTags = new Set<string>();
+    const rowOptions = buildImportRowOptions();
     const results: ImportRowValidationResult[] = rawRows.map((row, idx) => {
       return validateImportRow(
         idx + 1,
@@ -346,7 +370,8 @@ export const ImportSwineModal: React.FC<ImportSwineModalProps> = ({
         barangays,
         existingEarTags,
         seenBatchTags,
-        duplicateHandling
+        duplicateHandling,
+        rowOptions
       );
     });
 
@@ -358,6 +383,7 @@ export const ImportSwineModal: React.FC<ImportSwineModalProps> = ({
   useEffect(() => {
     if (currentStep === 'validation' && rawRows.length > 0) {
       const seenBatchTags = new Set<string>();
+      const rowOptions = buildImportRowOptions();
       const results: ImportRowValidationResult[] = rawRows.map((row, idx) => {
         return validateImportRow(
           idx + 1,
@@ -366,7 +392,8 @@ export const ImportSwineModal: React.FC<ImportSwineModalProps> = ({
           barangays,
           existingEarTags,
           seenBatchTags,
-          duplicateHandling
+          duplicateHandling,
+          rowOptions
         );
       });
       setValidationResults(results);
@@ -459,64 +486,24 @@ export const ImportSwineModal: React.FC<ImportSwineModalProps> = ({
     setImportStatusMsg('Preparing dynamic field definitions...');
 
     try {
-      // 1. Create New Dynamic Fields in Schema if requested
+      // 1. Describe the new dynamic fields. The import endpoint validates and registers them in
+      //    registry_schema in the same request as the records, so Swine Records shows them as columns.
       const newFieldMappings = mappings.filter(m => m.isNewField && m.createField);
-      let updatedSchema = { ...formSchema };
-
-      if (newFieldMappings.length > 0) {
-        setImportStatusMsg(`Registering ${newFieldMappings.length} new custom fields into schema...`);
-
-        // Find or create target section
-        let targetSec = updatedSchema.sections.find(s => s.id === targetSectionId);
-        if (!targetSec) {
-          targetSec = updatedSchema.sections[0] || {
-            id: 'sec_custom_imported',
-            title: 'Imported Attributes & Farm Records',
-            fields: [],
-            visible: true,
-          };
-          if (!updatedSchema.sections.some(s => s.id === targetSec?.id)) {
-            updatedSchema.sections.push(targetSec);
-          }
-        }
-
-        const addedFieldKeys: string[] = [];
-
-        newFieldMappings.forEach(nfm => {
-          const newField: RegistryFormField = {
-            id: `fld_${nfm.targetFieldKey}`,
-            fieldKey: nfm.targetFieldKey,
-            label: nfm.labelEn || nfm.targetFieldLabel,
-            labelEn: nfm.labelEn || nfm.targetFieldLabel,
-            labelCeb: nfm.labelCeb,
-            labelFil: nfm.labelFil,
-            type: nfm.detectedDataType,
-            required: nfm.isRequired,
-            visible: true,
-            isCustom: true,
-            options: nfm.detectedOptions,
-            helpText: `Custom field imported from ${file?.name || 'spreadsheet'}`,
-            searchable: nfm.searchable !== false,
-            filterable: nfm.filterable !== false,
-            sortable: nfm.sortable !== false,
-            exportable: nfm.exportable !== false,
-            printable: nfm.printable !== false,
-          };
-
-          // Check if field already exists in section
-          const existingIdx = targetSec!.fields.findIndex(
-            f => getFieldKey(f) === nfm.targetFieldKey || f.id === newField.id
-          );
-          if (existingIdx >= 0) {
-            targetSec!.fields[existingIdx] = { ...targetSec!.fields[existingIdx], ...newField };
-          } else {
-            targetSec!.fields.push(newField);
-          }
-          addedFieldKeys.push(nfm.targetFieldKey);
-        });
-
-        // Save schema to local storage & backend
-        await storageService.saveRegistryFormSchema(updatedSchema);
+      if (newFieldMappings.length > MAX_NEW_FIELDS_PER_IMPORT) {
+        throw new Error(
+          `This file would add ${newFieldMappings.length} new columns. The limit is ${MAX_NEW_FIELDS_PER_IMPORT} per import; ignore some columns in step 2.`
+        );
+      }
+      const newFieldDefinitions = newFieldMappings.map(nfm => ({
+        fieldKey: nfm.targetFieldKey,
+        label: nfm.labelEn || nfm.targetFieldLabel,
+        labelCeb: nfm.labelCeb,
+        labelFil: nfm.labelFil,
+        type: nfm.detectedDataType,
+        options: nfm.detectedDataType === 'dropdown' ? nfm.detectedOptions : undefined,
+      }));
+      if (newFieldDefinitions.length > 0) {
+        setImportStatusMsg(`Preparing ${newFieldDefinitions.length} new registry column(s)...`);
       }
 
       setImportProgress(35);
@@ -579,8 +566,14 @@ export const ImportSwineModal: React.FC<ImportSwineModalProps> = ({
       const offline = storageService.isEffectiveOffline();
       let savedRecords = recordsToImport;
       let importStatus: SwineImportHistoryRecord['status'] = 'completed';
+      let createdFieldKeys: string[] = [];
 
       if (offline) {
+        if (newFieldDefinitions.length > 0) {
+          throw new Error(
+            'New columns can only be added while connected to the registry database. Reconnect, or ignore the new columns in step 2 to queue the rows offline.'
+          );
+        }
         const existingIds = new Set(existingRecords.map(record => record.id));
         for (const record of recordsToImport) {
           if (existingIds.has(record.id)) {
@@ -609,7 +602,8 @@ export const ImportSwineModal: React.FC<ImportSwineModalProps> = ({
             fileType: file?.name.toLowerCase().endsWith('.json') ? 'json' : file?.name.toLowerCase().endsWith('.csv') ? 'csv' : 'xlsx',
             fileSize: file?.size || 0,
             duplicateHandling,
-            newFieldsCreated: newFieldMappings.map(m => m.targetFieldKey),
+            newFields: newFieldDefinitions,
+            sectionId: targetSectionId,
           }),
         });
 
@@ -626,6 +620,17 @@ export const ImportSwineModal: React.FC<ImportSwineModalProps> = ({
         const swineMap = new Map(storageService.getSwineRecords().map(record => [record.id, record]));
         savedRecords.forEach((record: SwineRecord) => swineMap.set(record.id, { ...record, isSynced: true }));
         storageService.saveSwineRecords(Array.from(swineMap.values()));
+
+        createdFieldKeys = Array.isArray(result.createdFields) ? result.createdFields : [];
+        if (createdFieldKeys.length > 0 || newFieldDefinitions.length > 0) {
+          // Pull the published schema so the new columns appear in Swine Records right away.
+          try {
+            const refreshed = await storageService.refreshRegistryFormSchemaFromCloud();
+            setFormSchema(refreshed);
+          } catch (schemaErr) {
+            console.warn('Imported records saved, but the registry schema could not be refreshed:', schemaErr);
+          }
+        }
       }
 
       // 4. Create Swine Import History Record
@@ -645,15 +650,14 @@ export const ImportSwineModal: React.FC<ImportSwineModalProps> = ({
         updatedCount,
         createdCount,
         skippedCount,
-        newFieldsCreated: newFieldMappings.map(m => m.targetFieldKey),
+        newFieldsCreated: createdFieldKeys,
         status: importStatus === 'pending_sync' ? 'pending_sync' : skippedCount === 0 ? 'completed' : 'partial',
         duplicateHandling,
         recordIds: recordsToImport.map(r => r.id),
-        createdFieldKeys: newFieldMappings.map(m => m.targetFieldKey),
+        createdFieldKeys,
       };
 
       try {
-        const existingHist = storageService.getLegalImportHistory ? [] : [];
         // Save to audit / import history storage
         const histKey = 'da_hinunangan_swine_import_history_v1';
         const rawHist = localStorage.getItem(histKey);
@@ -670,7 +674,7 @@ export const ImportSwineModal: React.FC<ImportSwineModalProps> = ({
         created: createdCount,
         updated: updatedCount,
         skipped: skippedCount,
-        newFieldsCount: newFieldMappings.length,
+        newFieldsCount: createdFieldKeys.length,
       });
       setImportStatusMsg(importStatus === 'pending_sync' ? 'Import queued and pending sync.' : 'Import saved to the cloud successfully.');
       setCurrentStep('completed');
@@ -685,6 +689,9 @@ export const ImportSwineModal: React.FC<ImportSwineModalProps> = ({
       setIsImporting(false);
     }
   };
+
+  // Rendered after every hook above so the hook order never changes between open and closed renders.
+  if (!isOpen) return null;
 
   return (
     <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-stone-900/60 backdrop-blur-xs overflow-y-auto animate-fadeIn">
@@ -701,7 +708,7 @@ export const ImportSwineModal: React.FC<ImportSwineModalProps> = ({
                   {t('import_title', 'Smart Swine Registry Importer')}
                 </h2>
                 <span className="px-2.5 py-0.5 rounded-full text-[10px] font-black bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
-                  XLSX / XLS / CSV
+                  XLSX / XLS / CSV / JSON
                 </span>
               </div>
               <p className="text-xs text-emerald-200/80">
@@ -1357,6 +1364,63 @@ export const ImportSwineModal: React.FC<ImportSwineModalProps> = ({
                   <p className="text-xl font-black text-purple-900 mt-1">{validationStats.newFieldsCount}</p>
                 </div>
               </div>
+
+              {/* Preview: columns this import adds or skips, before anything is saved */}
+              {(() => {
+                const newCols = mappings.filter(m => m.isNewField && m.createField);
+                const skippedCols = mappings.filter(m => m.matchStatus === 'ignored');
+                const filledRows = validationResults.filter(r =>
+                  r.warnings.some(w => w.field === 'farmer_name' || w.field === 'barangay')
+                ).length;
+                if (newCols.length === 0 && skippedCols.length === 0 && filledRows === 0 && !jsonImportStats) return null;
+                return (
+                  <div className="bg-purple-50/60 border border-purple-200 rounded-2xl p-4 space-y-3">
+                    <h4 className="text-xs font-bold text-purple-900 flex items-center gap-1.5">
+                      <Columns className="w-4 h-4 text-purple-700" />
+                      Import preview: nothing is saved until you confirm
+                    </h4>
+                    {newCols.length > 0 && (
+                      <div>
+                        <p className="text-[11px] font-semibold text-purple-900">
+                          {newCols.length} new column{newCols.length === 1 ? '' : 's'} will be added to Swine Records:
+                        </p>
+                        <ul className="mt-1.5 flex flex-wrap gap-1.5">
+                          {newCols.map(col => (
+                            <li
+                              key={col.fileHeader}
+                              className="px-2 py-1 bg-white border border-purple-200 rounded-lg text-[11px] text-purple-900"
+                              title={`From "${col.fileHeader}"`}
+                            >
+                              <span className="font-bold">{col.labelEn || col.targetFieldLabel}</span>{' '}
+                              <span className="text-purple-600 font-mono">{col.targetFieldKey}</span>{' '}
+                              <span className="text-stone-500">({col.detectedDataType})</span>
+                            </li>
+                          ))}
+                        </ul>
+                      </div>
+                    )}
+                    {skippedCols.length > 0 && (
+                      <p className="text-[11px] text-stone-600">
+                        <span className="font-semibold">Skipped columns:</span>{' '}
+                        {skippedCols.map(col => col.fileHeader).join(', ')}. Calculated or duplicate values are not imported; change this in step 2.
+                      </p>
+                    )}
+                    {filledRows > 0 && (
+                      <p className="text-[11px] text-amber-800">
+                        {filledRows} row{filledRows === 1 ? '' : 's'} had no farmer name or barangay. Defaults were filled in and the rows are listed under Warnings.
+                      </p>
+                    )}
+                    {jsonImportStats && (jsonImportStats.flattenedObjects > 0 || jsonImportStats.joinedArrays > 0 || jsonImportStats.truncatedValues > 0 || jsonImportStats.skippedNonObjects > 0 || jsonImportStats.droppedKeys > 0) && (
+                      <p className="text-[11px] text-stone-600">
+                        JSON clean-up: {jsonImportStats.flattenedObjects} nested object(s) split into columns, {jsonImportStats.joinedArrays} list(s) joined as text
+                        {jsonImportStats.truncatedValues > 0 ? `, ${jsonImportStats.truncatedValues} long value(s) shortened` : ''}
+                        {jsonImportStats.skippedNonObjects > 0 ? `, ${jsonImportStats.skippedNonObjects} non-record item(s) skipped` : ''}
+                        {jsonImportStats.droppedKeys > 0 ? `, ${jsonImportStats.droppedKeys} unsafe key(s) dropped` : ''}.
+                      </p>
+                    )}
+                  </div>
+                );
+              })()}
 
               {/* Duplicate Handling Policy Bar */}
               <div className="bg-white p-4 rounded-2xl border border-stone-200 shadow-2xs flex flex-wrap items-center justify-between gap-4">

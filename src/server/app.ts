@@ -27,7 +27,17 @@ import {
   deleteSchemaFieldFromDb,
   getSchemaFieldById,
   getAllSchemaFieldsFromDb,
+  registerImportedFieldsInDb,
 } from '../db/registrySchema.ts';
+import {
+  ImportedFieldDefinition,
+  MAX_IMPORT_ROWS,
+  MAX_NEW_FIELDS_PER_IMPORT,
+  inferFieldTypeFromValues,
+  labelFromImportKey,
+  prepareImportedRecordsForStorage,
+  sanitizeImportedFieldDefinition,
+} from '../utils/jsonImport.ts';
 import { DEFAULT_SIDEBAR_THEME, INITIAL_REGISTRY_FORM_SCHEMA } from '../data/initialFormSchema.ts';
 import { INITIAL_LANDING_CONFIG } from '../data/initialData.ts';
 import { DEFAULT_MASTER_CONFIG } from '../data/defaultMasterConfig.ts';
@@ -1527,9 +1537,12 @@ export function createApp() {
       return res.status(403).json({ success: false, error: 'Access Denied: Agent accounts cannot import records.' });
     }
 
-    const { records, fileName, duplicateHandling, newFieldsCreated } = req.body;
+    const { records, fileName, duplicateHandling, newFields, sectionId } = req.body;
     if (!Array.isArray(records) || records.length === 0) {
       return res.status(400).json({ success: false, error: 'No swine records provided for import.' });
+    }
+    if (records.length > MAX_IMPORT_ROWS) {
+      return res.status(400).json({ success: false, error: `Import at most ${MAX_IMPORT_ROWS} records at a time.` });
     }
     if (records.some((record: any) => !record || typeof record !== 'object' || Array.isArray(record))) {
       return res.status(400).json({ success: false, error: 'Import records must be JSON objects.' });
@@ -1538,7 +1551,7 @@ export function createApp() {
       return res.status(403).json({ success: false, error: 'Your account must be assigned to a barangay before importing records.' });
     }
     if (user.isFocal && records.some((record: any) => record.barangay &&
-      record.barangay.trim().toLowerCase() !== user.assignedBarangay.trim().toLowerCase())) {
+      String(record.barangay).trim().toLowerCase() !== user.assignedBarangay.trim().toLowerCase())) {
       return res.status(403).json({ success: false, error: 'Focal persons can only import records for their assigned barangay.' });
     }
     const scopedRecords = user.isFocal
@@ -1550,79 +1563,58 @@ export function createApp() {
       : records;
 
     try {
-      // Priority 8: Auto-register unknown JSON fields as dynamic registry fields without altering PostgreSQL columns
-      try {
-        const knownBaseKeys = new Set([
-          'id', 'computedPigId', 'computed_pig_id', 'pigIdTag', 'pig_id_tag',
-          'earTagNo', 'ear_tag_no', 'farmerName', 'farmer_name', 'farmName', 'farm_name',
-          'farmerContact', 'farmer_contact', 'farmerAddress', 'farmer_address',
-          'barangay', 'barangay_id', 'birthDate', 'birth_date', 'dateOfBirth', 'date_of_birth',
-          'dob', 'ageDays', 'age_days', 'ageMonths', 'age_months', 'estimatedWeightKg', 'estimated_weight_kg',
-          'actualWeightKg', 'actual_weight_kg', 'weightKg', 'weight_kg', 'swineType', 'swine_type',
-          'farmScale', 'farm_scale', 'farmType', 'farm_type', 'asfZone', 'asf_zone',
-          'biosecurityWarning', 'biosecurity_warning', 'status', 'readyToSell', 'ready_to_sell',
-          'priceEstimate', 'price_estimate', 'estimatedPricePhp', 'photoUrl', 'photo_url',
-          'isArchived', 'is_archived', 'registeredAt', 'registered_at', 'registeredBy', 'registered_by',
-          'createdAt', 'created_at', 'updatedAt', 'updated_at', 'customFields', 'custom_fields',
-          'biosecurity', 'notes', 'breed', 'gender', 'latitude', 'longitude', 'penCapacity',
-          'rsbsaId', 'registry_id', 'isSynced', 'age', 'setbackCompliant',
-          'distanceToWaterSourceMeters', 'distanceToTourismSchoolMeters', 'distanceToBuiltUpMeters'
-        ]);
-
-        const incomingUnknownKeys = new Set<string>();
-        for (const rec of scopedRecords) {
-          if (rec && typeof rec === 'object') {
-            for (const key of Object.keys(rec)) {
-              if (!knownBaseKeys.has(key) && rec[key] !== undefined && typeof rec[key] !== 'function') {
-                incomingUnknownKeys.add(key);
-              }
-            }
-            if (rec.customFields && typeof rec.customFields === 'object' && !Array.isArray(rec.customFields)) {
-              for (const cKey of Object.keys(rec.customFields)) {
-                if (!knownBaseKeys.has(cKey)) {
-                  incomingUnknownKeys.add(cKey);
-                }
-              }
-            }
-          }
-        }
-
-        if (incomingUnknownKeys.size > 0) {
-          const existingDbFields = await getAllSchemaFieldsFromDb();
-          const existingKeys = new Set(existingDbFields.map(f => f.fieldKey.toLowerCase()));
-          const existingIds = new Set(existingDbFields.map(f => f.id.toLowerCase()));
-
-          for (const rawKey of incomingUnknownKeys) {
-            const fieldKey = toFieldKey(rawKey);
-            const fieldId = `field_${fieldKey}`;
-            if (!existingKeys.has(fieldKey.toLowerCase()) && !existingIds.has(fieldId.toLowerCase())) {
-              const sampleVal = scopedRecords.find((r: any) => r[rawKey] !== undefined)?.[rawKey];
-              const fieldType = typeof sampleVal === 'number' ? 'number' : typeof sampleVal === 'boolean' ? 'boolean' : 'text';
-              const label = rawKey
-                .replace(/([A-Z])/g, ' $1')
-                .replace(/[_-]/g, ' ')
-                .trim()
-                .replace(/^\w/, c => c.toUpperCase());
-
-              await upsertSchemaFieldInDb({
-                id: fieldId,
-                fieldKey,
-                label,
-                fieldType,
-                required: false,
-                visible: true,
-                sectionId: 'sec_custom',
-                sectionTitle: 'Dynamic Custom Fields',
-                fieldOrder: existingDbFields.length + 1,
-              });
-            }
-          }
-        }
-      } catch (schemaErr) {
-        console.warn('Auto-registering dynamic fields notice:', schemaErr);
+      // Unknown JSON keys become dynamic registry fields (registry_schema). Their values are stored in
+      // swine_records.custom_fields JSONB, so PostgreSQL columns are never altered from user input.
+      const requestedFields = Array.isArray(newFields) ? newFields : [];
+      if (requestedFields.length > MAX_NEW_FIELDS_PER_IMPORT) {
+        return res.status(400).json({
+          success: false,
+          error: `Too many new columns (${requestedFields.length}). The limit is ${MAX_NEW_FIELDS_PER_IMPORT} per import.`,
+        });
       }
 
-      const savedRecords = await batchUpsertSwineRecords(scopedRecords);
+      let prepared: ReturnType<typeof prepareImportedRecordsForStorage>;
+      try {
+        prepared = prepareImportedRecordsForStorage(scopedRecords);
+      } catch (prepErr: any) {
+        return res.status(400).json({ success: false, error: prepErr.message || 'Invalid import records.' });
+      }
+
+      const declared = new Map<string, ImportedFieldDefinition>();
+      for (const def of requestedFields) {
+        const clean = sanitizeImportedFieldDefinition(def);
+        if (clean) declared.set(clean.fieldKey, clean);
+      }
+      const fieldsToRegister = new Map<string, ImportedFieldDefinition>(declared);
+      for (const candidate of prepared.candidates.values()) {
+        if (!fieldsToRegister.has(candidate.fieldKey)) {
+          fieldsToRegister.set(candidate.fieldKey, {
+            fieldKey: candidate.fieldKey,
+            label: labelFromImportKey(candidate.fieldKey),
+            type: inferFieldTypeFromValues(candidate.values),
+          });
+        }
+      }
+
+      let createdFields: string[] = [];
+      if (fieldsToRegister.size > 0) {
+        const existingDbFields = await getAllSchemaFieldsFromDb();
+        const takenKeys = new Set<string>();
+        for (const f of existingDbFields) {
+          takenKeys.add(String(f.fieldKey || '').toLowerCase());
+          takenKeys.add(f.id.toLowerCase().replace(/^(fld|field)_/, ''));
+        }
+        const pending = Array.from(fieldsToRegister.values()).filter(f => !takenKeys.has(f.fieldKey.toLowerCase()));
+        if (pending.length > MAX_NEW_FIELDS_PER_IMPORT) {
+          return res.status(400).json({
+            success: false,
+            error: `This import would add ${pending.length} new columns. The limit is ${MAX_NEW_FIELDS_PER_IMPORT} per import.`,
+          });
+        }
+        createdFields = await registerImportedFieldsInDb(pending, typeof sectionId === 'string' ? sectionId : undefined);
+      }
+
+      const savedRecords = await batchUpsertSwineRecords(prepared.records);
 
       // Record audit history if system settings table is available
       try {
@@ -1634,7 +1626,7 @@ export function createApp() {
           importedBy: user.username || 'System Admin',
           importedAt: new Date().toISOString(),
           recordCount: savedRecords.length,
-          newFields: newFieldsCreated || [],
+          newFields: createdFields,
           duplicatePolicy: duplicateHandling || 'update',
         };
         await setSystemSetting(histKey, [newHistEntry, ...(Array.isArray(existingHist) ? existingHist.slice(0, 30) : [])]);
@@ -1646,6 +1638,7 @@ export function createApp() {
         success: true,
         count: savedRecords.length,
         data: savedRecords,
+        createdFields,
         message: `Successfully imported ${savedRecords.length} swine records.`,
       });
     } catch (err: any) {

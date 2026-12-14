@@ -22,20 +22,15 @@ import {
   isValidPigIdTag,
 } from './swineRegistryLogic';
 import { isPointInsideHinunangan } from './boundaryValidation';
+import {
+  DERIVED_IMPORT_HEADERS,
+  labelFromImportKey,
+  MAX_FIELD_KEY_LENGTH,
+  normalizeImportHeader,
+  toSafeFieldKey,
+} from './jsonImport';
 
 export const PIG_ID_TAG_REGEX = /^HIN-\d{4}-\d{4,}$/;
-
-/**
- * SQL & Javascript Reserved Keywords whitelist for field keys
- */
-const RESERVED_KEYWORDS = new Set([
-  'select', 'table', 'from', 'where', 'insert', 'update', 'delete', 'drop',
-  'alter', 'create', 'order', 'group', 'by', 'limit', 'offset', 'join',
-  'inner', 'left', 'right', 'outer', 'on', 'as', 'distinct', 'union',
-  'case', 'when', 'then', 'else', 'end', 'null', 'not', 'and', 'or',
-  'user', 'users', 'status', 'type', 'id', 'primary', 'key', 'default',
-  'index', 'values', 'into', 'set', 'view', 'database', 'schema',
-]);
 
 /**
  * Core Field Definition Item
@@ -324,58 +319,25 @@ export const CORE_SWINE_FIELDS: CoreFieldDef[] = [
 ];
 
 /**
- * Normalizes any header string for comparison
+ * Normalizes any header string for comparison. camelCase, dotted ("farmer.name"),
+ * snake_case and spaced headers all normalize to the same lower-case words.
  */
 export function normalizeHeader(header: string): string {
-  if (!header) return '';
-  return header
-    .toString()
-    .toLowerCase()
-    .replace(/[^\w\s]/g, ' ')
-    .replace(/[\-_]/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
+  return normalizeImportHeader(header);
 }
 
 /**
  * Generates a clean, SQL-safe, collision-free field key
  */
 export function generateSafeFieldKey(rawHeader: string, existingKeys: Set<string>): string {
-  let clean = rawHeader
-    .toString()
-    .toLowerCase()
-    .replace(/[^\w\s]/g, '')
-    .trim()
-    .replace(/\s+/g, '_')
-    .replace(/^_+|_+$/g, '');
-
-  if (!clean || /^\d+$/.test(clean)) {
-    clean = `custom_field_${clean || Date.now().toString().slice(-4)}`;
-  }
-
-  // Prevent starting with a number
-  if (/^\d/.test(clean)) {
-    clean = `fld_${clean}`;
-  }
-
-  // Truncate length
-  if (clean.length > 40) {
-    clean = clean.substring(0, 40);
-  }
-
-  // Reserved SQL keyword protection
-  if (RESERVED_KEYWORDS.has(clean)) {
-    clean = `custom_${clean}`;
-  }
-
-  // Ensure uniqueness
-  let finalKey = clean;
+  const base = toSafeFieldKey(rawHeader);
+  let finalKey = base;
   let counter = 1;
   while (existingKeys.has(finalKey)) {
-    finalKey = `${clean}_${counter}`;
+    const suffix = `_${counter}`;
+    finalKey = `${base.slice(0, MAX_FIELD_KEY_LENGTH - suffix.length)}${suffix}`;
     counter++;
   }
-
   return finalKey;
 }
 
@@ -499,10 +461,7 @@ export function generateTranslatedLabels(rawHeader: string): {
   for (const item of TRANSLATION_DICTIONARY) {
     if (item.matchKeywords.some(kw => norm.includes(kw))) {
       // Capitalize raw header nicely for en label if specific
-      const cleanEn = rawHeader
-        .split(/[_\-\s]+/)
-        .map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-        .join(' ');
+      const cleanEn = labelFromImportKey(rawHeader);
 
       return {
         en: cleanEn || item.en,
@@ -514,11 +473,7 @@ export function generateTranslatedLabels(rawHeader: string): {
   }
 
   // Format English Title Case
-  const enLabel = rawHeader
-    .replace(/[_\-]+/g, ' ')
-    .split(/\s+/)
-    .map(w => w.charAt(0).toUpperCase() + w.slice(1).toLowerCase())
-    .join(' ');
+  const enLabel = labelFromImportKey(rawHeader);
 
   // Automatic heuristic Bisaya / Filipino labels
   const cebLabel = `${enLabel} (Rekord sa Baboy)`;
@@ -593,8 +548,56 @@ export function detectDataTypeFromValues(sampleValues: string[]): {
   return { type: 'text' };
 }
 
+const UUID_LIKE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+
+/** Up to `limit` non-empty values of a column, scanning past rows that lack the key (common in JSON). */
+function collectSampleValues(rows: Record<string, any>[], header: string, limit = 30): string[] {
+  const samples: string[] = [];
+  for (const row of rows) {
+    const value = row?.[header];
+    if (value === undefined || value === null) continue;
+    const text = String(value).trim();
+    if (!text) continue;
+    samples.push(text);
+    if (samples.length >= limit) break;
+  }
+  return samples;
+}
+
 /**
- * Compares and maps uploaded headers against Core fields and Schema custom fields
+ * How strongly a header matches a core field. When several columns map to the
+ * same core field (e.g. "id", "pigIdTag" and "earTagNo" in an exported JSON),
+ * the strongest one is used and the others are ignored.
+ */
+function coreMatchPriority(core: CoreFieldDef, norm: string): number {
+  if (normalizeHeader(core.key) === norm || normalizeHeader(core.label) === norm) return 3;
+  if (norm === 'id') return 1;
+  return core.aliases.some(alias => normalizeHeader(alias) === norm) ? 2 : 0;
+}
+
+function ignoredMapping(rawHeader: string, norm: string, sampleValues: string[], reason: string): ImportColumnMapping {
+  const autoLabels = generateTranslatedLabels(rawHeader);
+  return {
+    fileHeader: rawHeader,
+    normalizedHeader: norm,
+    targetFieldKey: '__ignore__',
+    targetFieldLabel: reason,
+    matchStatus: 'ignored',
+    isNewField: false,
+    detectedDataType: 'text',
+    sampleValues,
+    labelEn: autoLabels.en,
+    labelCeb: autoLabels.ceb,
+    labelFil: autoLabels.fil,
+    isRequired: false,
+    createField: false,
+  };
+}
+
+/**
+ * Compares and maps uploaded headers against Core fields and Schema custom fields.
+ * Headers that match nothing become new dynamic fields (createField: true), so a
+ * file never depends on a hard-coded column list.
  */
 export function analyzeImportColumns(
   headers: string[],
@@ -602,11 +605,7 @@ export function analyzeImportColumns(
   formSchema: RegistryFormSchema
 ): ImportColumnMapping[] {
   const existingFieldKeys = new Set<string>();
-
-  // Collect Core keys
   CORE_SWINE_FIELDS.forEach(cf => existingFieldKeys.add(cf.key));
-
-  // Collect Custom schema keys
   (formSchema.sections || []).forEach(sec => {
     (sec.fields || []).forEach(fld => {
       existingFieldKeys.add(getFieldKey(fld));
@@ -614,28 +613,41 @@ export function analyzeImportColumns(
     });
   });
 
+  // Pass 1: find the best column for each core field.
+  const coreWinners = new Map<string, { header: string; priority: number }>();
+  headers.forEach(rawHeader => {
+    const norm = normalizeHeader(rawHeader);
+    for (const cf of CORE_SWINE_FIELDS) {
+      const priority = coreMatchPriority(cf, norm);
+      if (priority === 0) continue;
+      if (cf.key === 'pig_id_tag' && norm === 'id') {
+        const samples = collectSampleValues(sampleRows, rawHeader, 10);
+        if (samples.length > 0 && samples.every(v => UUID_LIKE.test(v))) break; // database ids, not ear tags
+      }
+      const current = coreWinners.get(cf.key);
+      if (!current || priority > current.priority) coreWinners.set(cf.key, { header: rawHeader, priority });
+      break;
+    }
+  });
+
   const mappings: ImportColumnMapping[] = [];
 
   headers.forEach(rawHeader => {
     const norm = normalizeHeader(rawHeader);
-    const sampleValues = sampleRows.map(r => r[rawHeader] ?? '').slice(0, 30);
+    const sampleValues = collectSampleValues(sampleRows, rawHeader);
     const { type: detectedType, options: detectedOptions } = detectDataTypeFromValues(sampleValues);
     const autoLabels = generateTranslatedLabels(rawHeader);
 
     // 1. Attempt match against Core Swine Fields
-    let matchedCore: CoreFieldDef | undefined;
-    for (const cf of CORE_SWINE_FIELDS) {
-      if (cf.key === norm || cf.label.toLowerCase() === norm) {
-        matchedCore = cf;
-        break;
-      }
-      if (cf.aliases.some(alias => normalizeHeader(alias) === norm)) {
-        matchedCore = cf;
-        break;
-      }
-    }
+    const matchedCore = CORE_SWINE_FIELDS.find(cf => coreMatchPriority(cf, norm) > 0);
 
     if (matchedCore) {
+      if (coreWinners.get(matchedCore.key)?.header !== rawHeader) {
+        mappings.push(
+          ignoredMapping(rawHeader, norm, sampleValues, `Duplicate of ${matchedCore.label} (another column is used)`)
+        );
+        return;
+      }
       mappings.push({
         fileHeader: rawHeader,
         normalizedHeader: norm,
@@ -660,7 +672,13 @@ export function analyzeImportColumns(
       return;
     }
 
-    // 2. Attempt match against existing Schema custom fields
+    // 2. Values the app computes itself (age, timestamps, sync flags...) are not imported as columns.
+    if (DERIVED_IMPORT_HEADERS.has(norm) || (norm === 'id' && !coreWinners.has('pig_id_tag'))) {
+      mappings.push(ignoredMapping(rawHeader, norm, sampleValues, 'Calculated by the registry (skipped)'));
+      return;
+    }
+
+    // 3. Attempt match against existing Schema custom fields
     let matchedCustomField: RegistryFormField | undefined;
     (formSchema.sections || []).forEach(sec => {
       (sec.fields || []).forEach(fld => {
@@ -672,33 +690,40 @@ export function analyzeImportColumns(
     });
 
     if (matchedCustomField) {
+      const field = matchedCustomField as RegistryFormField;
       mappings.push({
         fileHeader: rawHeader,
         normalizedHeader: norm,
-        targetFieldKey: getFieldKey(matchedCustomField),
-        targetFieldLabel: (matchedCustomField as RegistryFormField).label,
+        targetFieldKey: getFieldKey(field),
+        targetFieldLabel: field.label,
         matchStatus: 'matched_custom',
         isNewField: false,
-        detectedDataType: (matchedCustomField as RegistryFormField).type || detectedType,
-        detectedOptions: (matchedCustomField as RegistryFormField).options || detectedOptions,
+        detectedDataType: field.type || detectedType,
+        detectedOptions: field.options || detectedOptions,
         sampleValues,
-        labelEn: (matchedCustomField as RegistryFormField).labelEn || (matchedCustomField as RegistryFormField).label,
-        labelCeb: (matchedCustomField as RegistryFormField).labelCeb || autoLabels.ceb,
-        labelFil: (matchedCustomField as RegistryFormField).labelFil || autoLabels.fil,
-        isRequired: Boolean((matchedCustomField as RegistryFormField).required),
+        labelEn: field.labelEn || field.label,
+        labelCeb: field.labelCeb || autoLabels.ceb,
+        labelFil: field.labelFil || autoLabels.fil,
+        isRequired: Boolean(field.required),
         createField: false,
-        searchable: (matchedCustomField as RegistryFormField).searchable !== false,
-        filterable: (matchedCustomField as RegistryFormField).filterable !== false,
-        sortable: (matchedCustomField as RegistryFormField).sortable !== false,
-        exportable: (matchedCustomField as RegistryFormField).exportable !== false,
-        printable: (matchedCustomField as RegistryFormField).printable !== false,
+        searchable: field.searchable !== false,
+        filterable: field.filterable !== false,
+        sortable: field.sortable !== false,
+        exportable: field.exportable !== false,
+        printable: field.printable !== false,
       });
       return;
     }
 
-    // 3. New Unmatched Field Detected!
+    // 4. New Unmatched Field Detected: it becomes a new registry column automatically.
     const safeKey = generateSafeFieldKey(rawHeader, existingFieldKeys);
     existingFieldKeys.add(safeKey);
+    const suggestedType = autoLabels.suggestedType;
+    // The vocabulary hint only applies when the actual values don't point to a more specific type.
+    const useSuggested =
+      suggestedType &&
+      (detectedType === 'text' || detectedType === suggestedType) &&
+      (suggestedType !== 'dropdown' || (detectedOptions && detectedOptions.length > 0));
 
     mappings.push({
       fileHeader: rawHeader,
@@ -707,7 +732,7 @@ export function analyzeImportColumns(
       targetFieldLabel: autoLabels.en,
       matchStatus: 'new_field',
       isNewField: true,
-      detectedDataType: autoLabels.suggestedType || detectedType,
+      detectedDataType: useSuggested ? suggestedType : detectedType,
       detectedOptions: detectedOptions,
       sampleValues,
       labelEn: autoLabels.en,
@@ -726,6 +751,41 @@ export function analyzeImportColumns(
   return mappings;
 }
 
+export const UNSPECIFIED_FARMER_NAME = 'Unspecified Farmer';
+export const DEFAULT_IMPORT_BARANGAY = 'Poblacion';
+
+export interface ImportRowOptions {
+  /** Barangay used when a row has none (a focal person's assigned barangay, otherwise Poblacion). */
+  defaultBarangay?: string;
+  /** Default values for registry fields that the file does not contain, keyed by field key. */
+  fieldDefaults?: Record<string, string | number | boolean>;
+}
+
+const TRUE_TERMS = new Set(['true', 'yes', 'y', '1', 'oo', 'check', 'checked']);
+const FALSE_TERMS = new Set(['false', 'no', 'n', '0', 'dili', 'hindi', 'unchecked']);
+
+/** Stores a custom value with its column type: numbers as numbers, yes/no as booleans, dates as YYYY-MM-DD. */
+export function coerceCustomFieldValue(value: string, type: RegistryFieldType): string | number | boolean {
+  if (type === 'number') {
+    const num = Number(value.replace(/,/g, ''));
+    return Number.isFinite(num) ? num : value;
+  }
+  if (type === 'yes_no' || type === 'checkbox') {
+    const lower = value.toLowerCase();
+    if (TRUE_TERMS.has(lower)) return true;
+    if (FALSE_TERMS.has(lower)) return false;
+    return value;
+  }
+  if (type === 'date') {
+    if (/^\d{4}-\d{2}-\d{2}$/.test(value)) return value;
+    const time = Date.parse(value);
+    if (Number.isNaN(time)) return value;
+    const d = new Date(time);
+    return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`;
+  }
+  return value;
+}
+
 /**
  * Validates a single imported row against Hinunangan biosecurity, core database constraints, and custom fields
  */
@@ -736,7 +796,8 @@ export function validateImportRow(
   barangays: Barangay[],
   existingEarTags: Set<string>,
   seenBatchTags: Set<string>,
-  duplicateHandling: 'update' | 'skip' | 'rename'
+  duplicateHandling: 'update' | 'skip' | 'rename',
+  options: ImportRowOptions = {}
 ): ImportRowValidationResult {
   const errors: ImportRowValidationError[] = [];
   const warnings: ImportRowValidationError[] = [];
@@ -746,19 +807,28 @@ export function validateImportRow(
   // Apply mapping definitions
   mappings.forEach(m => {
     if (m.matchStatus === 'ignored') return;
+    if (m.matchStatus === 'new_field' && !m.createField) return;
     const rawVal = rawRow[m.fileHeader];
     if (rawVal === undefined || rawVal === null || String(rawVal).trim() === '') return;
 
     const trimmed = String(rawVal).trim();
 
     if (m.matchStatus === 'matched_core') {
-      mappedObj[m.targetFieldKey] = trimmed;
+      if (mappedObj[m.targetFieldKey] === undefined) mappedObj[m.targetFieldKey] = trimmed;
     } else {
-      // Dynamic custom field
+      // Dynamic custom field, stored with the type the column was detected / configured as
+      const typed = coerceCustomFieldValue(trimmed, m.detectedDataType);
       mappedObj[m.targetFieldKey] = trimmed;
-      customFields[m.targetFieldKey] = trimmed;
+      customFields[m.targetFieldKey] = typed;
     }
   });
+
+  // Columns the registry has but this file does not: fill with the field's configured default
+  for (const [fieldKey, defaultValue] of Object.entries(options.fieldDefaults || {})) {
+    if (customFields[fieldKey] === undefined && defaultValue !== '' && defaultValue !== undefined && defaultValue !== null) {
+      customFields[fieldKey] = defaultValue;
+    }
+  }
 
   // Extract core properties with fallbacks
   let pigId = (mappedObj['pig_id_tag'] || mappedObj['id'] || '').trim();
@@ -770,32 +840,34 @@ export function validateImportRow(
   const rawLat = mappedObj['latitude'];
   const rawLng = mappedObj['longitude'];
 
-  // 1. Required Field: Farmer Name
+  // 1. Farmer Name: a missing value is filled in and flagged so the row still imports
   if (!farmerName) {
-    errors.push({
+    warnings.push({
       row: rowNumber,
       pigId,
       farmerName,
       barangay: rawBarangay,
       field: 'farmer_name',
       value: farmerName,
-      message: 'Farmer Name is required and cannot be empty.',
-      severity: 'error',
+      message: `Farmer Name is missing. Saved as "${UNSPECIFIED_FARMER_NAME}"; update it in Swine Records.`,
+      severity: 'warning',
     });
   }
 
-  // 2. Required Field: Barangay Validation
+  // 2. Barangay: a missing value falls back to the importer's default barangay and is flagged
   if (!rawBarangay) {
-    errors.push({
+    const fallbackBarangay = options.defaultBarangay || DEFAULT_IMPORT_BARANGAY;
+    warnings.push({
       row: rowNumber,
       pigId,
       farmerName,
       barangay: rawBarangay,
       field: 'barangay',
       value: rawBarangay,
-      message: 'Barangay is required for biosecurity zoning.',
-      severity: 'error',
+      message: `Barangay is missing. Assigned to ${fallbackBarangay}; check the location for biosecurity zoning.`,
+      severity: 'warning',
     });
+    mappedObj['barangay'] = fallbackBarangay;
   } else {
     const matchedBg = barangays.find(
       b => b.name.toLowerCase() === rawBarangay.toLowerCase() ||
@@ -1004,7 +1076,7 @@ export function validateImportRow(
     id: `swine-imp-${Date.now()}-${rowNumber}-${Math.random().toString(36).substring(2, 6)}`,
     pigIdTag: finalTag,
     earTagNo: finalTag,
-    farmerName: farmerName || 'Unspecified Farmer',
+    farmerName: farmerName || UNSPECIFIED_FARMER_NAME,
     farmerContact: contact || '',
     farmerAddress: `Brgy. ${bgName}, Hinunangan, Southern Leyte`,
     farmName: mappedObj['farm_name'] || '',
