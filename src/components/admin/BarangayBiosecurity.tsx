@@ -389,8 +389,9 @@ export const BarangayBiosecurity: React.FC<BarangayBiosecurityProps> = ({
               </div>
             )}
       {/* Top Banner / Hero Card */}
-      <div className="bg-gradient-to-r from-emerald-900 via-teal-900 to-stone-900 rounded-3xl p-6 sm:p-8 text-white shadow-xl relative overflow-hidden border border-emerald-800">
-        <div className="absolute right-0 top-0 bottom-0 w-1/3 bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-emerald-500/10 to-transparent pointer-events-none" />
+      {/* No overflow-hidden here: it clipped the barangay picker dropdown to the card. */}
+      <div className="bg-gradient-to-r from-emerald-900 via-teal-900 to-stone-900 rounded-3xl p-6 sm:p-8 text-white shadow-xl relative z-20 border border-emerald-800">
+        <div className="absolute right-0 top-0 bottom-0 w-1/3 rounded-r-3xl bg-[radial-gradient(ellipse_at_top_right,_var(--tw-gradient-stops))] from-emerald-500/10 to-transparent pointer-events-none" />
         
         <div className="relative z-10 flex flex-col md:flex-row md:items-center justify-between gap-6">
           <div className="space-y-3 max-w-2xl">

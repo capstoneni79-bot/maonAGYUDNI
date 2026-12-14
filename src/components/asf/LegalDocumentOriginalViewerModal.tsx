@@ -74,12 +74,12 @@ export const LegalDocumentOriginalViewerModal: React.FC<LegalDocumentOriginalVie
   };
 
   return (
-    <div className="fixed inset-0 z-50 flex items-center justify-center bg-slate-900/80 p-4 backdrop-blur-md">
-      <div data-print-document="legal-source" className="flex h-[92vh] w-full max-w-6xl flex-col rounded-2xl bg-white shadow-2xl overflow-hidden border border-slate-200">
+    <div role="dialog" aria-modal="true" aria-label="Original document viewer" className="fixed inset-0 z-[60] flex items-center justify-center bg-slate-900/80 p-2 sm:p-4 backdrop-blur-md">
+      <div data-print-document="legal-source" className="flex h-[92dvh] max-h-[92dvh] w-full max-w-6xl flex-col rounded-2xl bg-white shadow-2xl overflow-hidden border border-slate-200">
         
         {/* Header */}
-        <div className="no-print flex items-center justify-between border-b border-slate-200 bg-slate-900 px-6 py-3.5 text-white">
-          <div className="flex items-center gap-3">
+        <div className="no-print flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 bg-slate-900 px-4 sm:px-6 py-3.5 text-white">
+          <div className="flex min-w-0 items-center gap-3">
             <div className="flex h-9 w-9 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-400">
               <FileText className="h-5 w-5" />
             </div>
@@ -90,13 +90,13 @@ export const LegalDocumentOriginalViewerModal: React.FC<LegalDocumentOriginalVie
                   {document.type} No. {document.officialNumber}
                 </span>
               </h2>
-              <p className="text-[11px] text-slate-400 truncate max-w-xl">
+              <p className="text-[11px] text-slate-400 truncate max-w-[70vw] sm:max-w-xl">
                 {document.title}
               </p>
             </div>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             {/* View Mode Switcher */}
             <div className="flex rounded-lg bg-slate-800 p-0.5 border border-slate-700">
               <button

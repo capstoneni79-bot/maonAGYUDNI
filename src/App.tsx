@@ -219,6 +219,17 @@ export default function App() {
     setActiveTab('gis');
   };
 
+  // "View on map" focuses the map on one swine and its barangay. Clear that
+  // focus once the user leaves the map, so opening GIS from the sidebar later
+  // starts from the full-municipality view instead of the old barangay.
+  useEffect(() => {
+    if (activeTab !== 'gis') {
+      setGisSelectedBarangay(undefined);
+      setGisInitialCenter(undefined);
+      setGisTargetSwineId(null);
+    }
+  }, [activeTab]);
+
   const handleViewSwineRecord = (swine: SwineRecord) => {
     setRecordsViewingRecordId(swine.id || swine.pigIdTag);
     setActiveTab('records');
@@ -861,7 +872,11 @@ export default function App() {
           style={{
             backgroundColor: currentRole !== 'landing' && colors?.backgroundColor ? colors.backgroundColor : undefined,
           }}
-          className="flex-1 min-h-0 w-full min-w-0 overflow-y-auto text-stone-900 relative z-10"
+          // No z-index here: a z-index would make <main> a stacking context
+          // and trap every modal rendered inside it (fixed inset-0 z-50)
+          // underneath the sidebar (z-20) and header (z-40). <main> already
+          // paints above the landing background (z-0) by document order.
+          className="flex-1 min-h-0 w-full min-w-0 overflow-y-auto text-stone-900 relative"
         >
           {moduleLoadError ? (
             <ModuleLoadError error={moduleLoadError} />
