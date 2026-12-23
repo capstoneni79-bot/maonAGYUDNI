@@ -337,3 +337,129 @@ export async function getFullRegistrySchemaFromDb(): Promise<RegistryFormSchema>
 
   return baseSchema;
 }
+
+export interface ImportedRegistryField {
+  fieldKey: string;
+  label: string;
+  type: string;
+  options?: string[];
+  labelCeb?: string;
+  labelFil?: string;
+}
+
+/**
+ * Registers columns discovered during a swine import as dynamic registry fields.
+ * Runs in one transaction: rows are added to registry_schema (existing ids are left
+ * untouched) and the published form schema in system_settings gets the same fields
+ * appended to the target section, keeping their Bisaya / Filipino labels.
+ * Values themselves stay in swine_records.custom_fields, so no ALTER TABLE is needed.
+ * Returns the field keys that were actually created.
+ */
+export async function registerImportedFieldsInDb(
+  fields: ImportedRegistryField[],
+  requestedSectionId?: string
+): Promise<string[]> {
+  if (fields.length === 0) return [];
+
+  const client = await pool.connect();
+  try {
+    await client.query('BEGIN');
+    // Serialize concurrent imports so two batches cannot register the same key twice.
+    await client.query(`SELECT pg_advisory_xact_lock(hashtext('registry_schema_import'))`);
+
+    const existing = await client.query('SELECT id, field_key FROM registry_schema');
+    const takenKeys = new Set<string>();
+    for (const row of existing.rows) {
+      if (row.field_key) takenKeys.add(String(row.field_key).toLowerCase());
+      const id = String(row.id || '').toLowerCase();
+      takenKeys.add(id);
+      takenKeys.add(id.replace(/^(fld|field)_/, ''));
+    }
+    const orderRes = await client.query('SELECT COALESCE(MAX(field_order), 0) AS max_order FROM registry_schema');
+    let order = Number(orderRes.rows[0]?.max_order || 0);
+
+    let storedSchema: RegistryFormSchema | null = null;
+    const settingRes = await client.query(
+      `SELECT value FROM system_settings WHERE key = 'registry_form_schema' LIMIT 1 FOR UPDATE`
+    );
+    if (settingRes.rows[0]?.value) {
+      const raw = settingRes.rows[0].value;
+      const parsed = typeof raw === 'string' ? JSON.parse(raw) : raw;
+      if (parsed && Array.isArray(parsed.sections) && parsed.sections.length > 0) storedSchema = parsed;
+    }
+    const baseSections = (storedSchema || INITIAL_REGISTRY_FORM_SCHEMA).sections;
+    const safeSectionId = requestedSectionId && /^[A-Za-z0-9_-]{1,60}$/.test(requestedSectionId) ? requestedSectionId : '';
+    const targetSection =
+      baseSections.find(s => s.id === safeSectionId) ||
+      baseSections.find(s => s.id === 'sec_additional') ||
+      baseSections[baseSections.length - 1];
+
+    const created: string[] = [];
+    const createdFormFields: RegistryFormField[] = [];
+    for (const field of fields) {
+      const key = field.fieldKey.toLowerCase();
+      if (takenKeys.has(key) || takenKeys.has(`fld_${key}`)) continue;
+      const id = `fld_${field.fieldKey}`;
+      order += 1;
+      const insert = await client.query(
+        `INSERT INTO registry_schema (
+           id, field_key, label, field_type, required, visible, options, field_order,
+           section_id, section_title, help_text, updated_at
+         ) VALUES ($1, $2, $3, $4, FALSE, TRUE, $5, $6, $7, $8, $9, NOW())
+         ON CONFLICT (id) DO NOTHING
+         RETURNING id`,
+        [
+          id,
+          field.fieldKey,
+          field.label,
+          field.type,
+          field.options?.length ? JSON.stringify(field.options) : null,
+          order,
+          targetSection?.id || 'sec_additional',
+          targetSection?.title || null,
+          'Added automatically from an imported file',
+        ]
+      );
+      if (insert.rowCount === 0) continue;
+      takenKeys.add(key);
+      created.push(field.fieldKey);
+      createdFormFields.push({
+        id,
+        fieldKey: field.fieldKey,
+        label: field.label,
+        labelEn: field.label,
+        ...(field.labelCeb ? { labelCeb: field.labelCeb } : {}),
+        ...(field.labelFil ? { labelFil: field.labelFil } : {}),
+        type: field.type as RegistryFormField['type'],
+        required: false,
+        visible: true,
+        isCustom: true,
+        ...(field.options?.length ? { options: field.options } : {}),
+        helpText: 'Added automatically from an imported file',
+        searchable: true,
+        filterable: true,
+        sortable: true,
+        exportable: true,
+        printable: true,
+      } as RegistryFormField);
+    }
+
+    if (storedSchema && createdFormFields.length > 0) {
+      const sections = storedSchema.sections.map(section =>
+        section.id === targetSection?.id ? { ...section, fields: [...(section.fields || []), ...createdFormFields] } : section
+      );
+      await client.query(
+        `UPDATE system_settings SET value = $1, updated_at = NOW() WHERE key = 'registry_form_schema'`,
+        [JSON.stringify({ ...storedSchema, sections, lastUpdated: new Date().toISOString() })]
+      );
+    }
+
+    await client.query('COMMIT');
+    return created;
+  } catch (err) {
+    await client.query('ROLLBACK').catch(() => undefined);
+    throw err;
+  } finally {
+    client.release();
+  }
+}
